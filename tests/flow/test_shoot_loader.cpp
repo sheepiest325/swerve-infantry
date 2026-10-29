@@ -3,17 +3,18 @@
 #include "shoot_motors.hpp"
 #include "robot_def.hpp"
 #include "dji_driver.hpp"
+#include "dm_driver.hpp"
 #include "fake_sal_test_api.hpp"
 
+#include <cstring>
 #include <cstdint>
 
 namespace {
 
-// 发射电机全部挂在 CAN2 高位组 (0x1FF): 摩擦轮 id5/6 → 帧内偏移 0/2,
-// 拨弹盘 id7 → 偏移 4 (dji_driver.cpp TYPE_INFO 分组规则)
+// 摩擦轮 M3508 挂在 CAN2 高位组 (0x1FF): id5/6 → 帧内偏移 0/2
+// 拨弹盘已改为 DM4310 独立实例: 速度帧 0x207 (4 字节 float rad/s), 反馈 0x17
 constexpr uint8_t FRICTION_L_OFF = 0;
 constexpr uint8_t FRICTION_R_OFF = 2;
-constexpr uint8_t LOADER_OFF     = 4;
 
 // flow 测试约束 (设计 6.2): 单二进制单次 Init, 用例按声明顺序构成时间线
 ShootMotors& Shoot() {
@@ -21,8 +22,8 @@ ShootMotors& Shoot() {
     return s;
 }
 
-// 读取最近一次 FlushAll 的 CAN2 0x1FF 帧中指定偏移的 int16 输出
-int16_t LastShootOutput(uint8_t byte_offset) {
+// 读取最近一次摩擦轮 CAN2 0x1FF 帧中指定偏移的 int16 输出
+int16_t LastFrictionOutput(uint8_t byte_offset) {
     for (auto it = test::SentCanFrames().rbegin();
          it != test::SentCanFrames().rend(); ++it) {
         if (it->handle == &hcan2 && it->std_id == 0x1FF)
@@ -33,10 +34,25 @@ int16_t LastShootOutput(uint8_t byte_offset) {
     return 0;
 }
 
+// 读取最近一次拨弹盘 DM 速度帧 (0x207) 的速度设定值 (rad/s, float 小端)
+float LastLoaderVel() {
+    for (auto it = test::SentCanFrames().rbegin();
+         it != test::SentCanFrames().rend(); ++it) {
+        if (it->handle == &hcan2 && it->std_id == LOADER_DM_TX_ID) {
+            float v = 0;
+            std::memcpy(&v, it->data, sizeof(float));
+            return v;
+        }
+    }
+    ADD_FAILURE() << "no CAN2 DM loader (0x207) frame recorded";
+    return 0;
+}
+
 void PublishAndTick(const ShootCmdData& cmd) {
     shoot_cmd_topic.Publish(cmd);
     Shoot().Tick(0.001f);
     DjiDriver::FlushAll();
+    DmDriver::FlushAll();
 }
 
 ShootCmdData MakeCmd(FrictionMode friction, LoaderMode load, uint8_t rest_heat = 255) {
@@ -47,59 +63,56 @@ ShootCmdData MakeCmd(FrictionMode friction, LoaderMode load, uint8_t rest_heat =
     return cmd;
 }
 
-// 注入拨弹盘 (M2006, rx 0x207) 编码器旋转反馈, 步长 < 半圈避免过零误判
-void InjectLoaderRotationDeg(float deg) {
-    static uint16_t ecd = 0;
-    int32_t remaining = static_cast<int32_t>(deg * 8192.0f / 360.0f);
-    while (remaining > 0) {
-        int32_t step = remaining > 2000 ? 2000 : remaining;
-        ecd = static_cast<uint16_t>((ecd + step) % 8192);
-        uint8_t frame[8] = {static_cast<uint8_t>(ecd >> 8),
-                            static_cast<uint8_t>(ecd & 0xFF),
-                            0, 0, 0, 0, 25, 0};
-        test::InjectCanRx(&hcan2, 0x200 + LOADER_MOTOR_ID, frame);
-        remaining -= step;
-    }
+// 注入拨弹盘 DM 反馈: 输出轴绝对角度 deg → ±12.5rad 量程 16bit POS → D[1..2]
+// D[0]=状态|CAN_ID (高4位状态=0 正常, 低4位=0x7), 速度/扭矩/温度置零
+void InjectLoaderAngleDeg(float deg) {
+    float rad = deg * 0.01745329252f;  // DEGREE_2_RAD
+    uint16_t pos = mit_codec::FloatToUint(rad, dm_motor::P_MIN, dm_motor::P_MAX, 16);
+    uint8_t frame[8] = {0x07,
+                        static_cast<uint8_t>(pos >> 8),
+                        static_cast<uint8_t>(pos & 0xFF),
+                        0, 0, 0, 0, 0};
+    test::InjectCanRx(&hcan2, LOADER_DM_MST_ID, frame);
 }
 
 TEST(ShootLoader, InitAndAllStopSendsZero) {
     Shoot().Init();
     test::ResetFakeRecords();
     PublishAndTick(MakeCmd(FrictionMode::OFF, LoaderMode::STOP));
-    EXPECT_EQ(LastShootOutput(FRICTION_L_OFF), 0);
-    EXPECT_EQ(LastShootOutput(FRICTION_R_OFF), 0);
-    EXPECT_EQ(LastShootOutput(LOADER_OFF), 0);
+    EXPECT_EQ(LastFrictionOutput(FRICTION_L_OFF), 0);
+    EXPECT_EQ(LastFrictionOutput(FRICTION_R_OFF), 0);
+    EXPECT_NEAR(LastLoaderVel(), 0.0f, 1e-3f);  // STOP → 速度设定 0
 }
 
 TEST(ShootLoader, FrictionOnSpinsOpposite) {
     test::ResetFakeRecords();
     PublishAndTick(MakeCmd(FrictionMode::ON, LoaderMode::STOP));
-    EXPECT_GT(LastShootOutput(FRICTION_L_OFF), 0);
-    EXPECT_LT(LastShootOutput(FRICTION_R_OFF), 0);
-    EXPECT_EQ(LastShootOutput(LOADER_OFF), 0);  // STOP 时拨弹盘失能
+    EXPECT_GT(LastFrictionOutput(FRICTION_L_OFF), 0);
+    EXPECT_LT(LastFrictionOutput(FRICTION_R_OFF), 0);
+    EXPECT_NEAR(LastLoaderVel(), 0.0f, 1e-3f);  // STOP 时拨弹盘零速
 }
 
 TEST(ShootLoader, ReverseSpinsLoaderNegative) {
     test::ResetFakeRecords();
     PublishAndTick(MakeCmd(FrictionMode::ON, LoaderMode::REVERSE));
-    EXPECT_LT(LastShootOutput(LOADER_OFF), 0);
+    EXPECT_LT(LastLoaderVel(), 0.0f);  // 反转: 速度设定为负
 }
 
 TEST(ShootLoader, SingleShotArmsOnEdgeOnly) {
-    // REVERSE → STOP 建立边沿基线
+    // REVERSE → STOP 建立边沿基线 (total_angle 仍为 0, 未注入反馈)
     PublishAndTick(MakeCmd(FrictionMode::ON, LoaderMode::STOP));
 
-    // STOP → SINGLE 边沿: 目标 = 当前 + 36°×36, 输出正向推进
+    // STOP → SINGLE 边沿: 目标 = 当前(0) + 36°×1, 角度环输出正速度推进
     test::ResetFakeRecords();
     PublishAndTick(MakeCmd(FrictionMode::ON, LoaderMode::SINGLE));
-    EXPECT_GT(LastShootOutput(LOADER_OFF), 0);
+    EXPECT_GT(LastLoaderVel(), 0.0f);
 
-    // 电机转过一发还多 (1350° > 1296°), 继续保持 SINGLE:
+    // 电机转过一发还多 (50° > 36°), 继续保持 SINGLE:
     // 目标只在边沿设定一次, 不得随电机转动被推高 (回归: 单发变无限连转)
-    InjectLoaderRotationDeg(1350.0f);
+    InjectLoaderAngleDeg(50.0f);
     test::ResetFakeRecords();
     PublishAndTick(MakeCmd(FrictionMode::ON, LoaderMode::SINGLE));
-    EXPECT_LE(LastShootOutput(LOADER_OFF), 0)
+    EXPECT_LT(LastLoaderVel(), 0.0f)
         << "SINGLE 持续期间目标被重设, 单发退化为连转";
 }
 
@@ -107,28 +120,27 @@ TEST(ShootLoader, HeatZeroStopsLoaderAndDropsQueuedShot) {
     // 剩余热量 0: 拨弹盘立即停转 (SINGLE 仍在保持)
     test::ResetFakeRecords();
     PublishAndTick(MakeCmd(FrictionMode::ON, LoaderMode::SINGLE, 0));
-    EXPECT_EQ(LastShootOutput(LOADER_OFF), 0);
+    EXPECT_NEAR(LastLoaderVel(), 0.0f, 1e-3f);
 
-    // 热量恢复: 锁定期间滞留的角度目标必须已被丢弃, 不允许补射
+    // 热量恢复: 锁定期间滞留的角度目标必须已被丢弃(目标=当前位置), 不允许补射
+    // total_angle 停在 50°, 目标已收敛到此, 误差≈0 → 速度≈0
     test::ResetFakeRecords();
     PublishAndTick(MakeCmd(FrictionMode::ON, LoaderMode::SINGLE, 255));
-    int16_t out = LastShootOutput(LOADER_OFF);
-    // 目标已收敛到当前位置: 输出应接近 0 (M2006 raw = 1000/A, 0.5A 裕量)
-    EXPECT_LT(out, 500) << "热量恢复瞬间补射了锁定期间排队的弹丸";
-    EXPECT_GT(out, -500);
+    EXPECT_NEAR(LastLoaderVel(), 0.0f, 0.5f)
+        << "热量恢复瞬间补射了锁定期间排队的弹丸";
 }
 
 TEST(ShootLoader, BurstSpinsLoaderPositive) {
     test::ResetFakeRecords();
     PublishAndTick(MakeCmd(FrictionMode::ON, LoaderMode::BURST));
-    EXPECT_GT(LastShootOutput(LOADER_OFF), 0);
+    EXPECT_GT(LastLoaderVel(), 0.0f);
 }
 
 TEST(ShootLoader, ReverseAllowedEvenAtZeroHeat) {
     // 退弹不受热量保护限制 (rest_heat==0 && mode!=REVERSE 才停转)
     test::ResetFakeRecords();
     PublishAndTick(MakeCmd(FrictionMode::ON, LoaderMode::REVERSE, 0));
-    EXPECT_LT(LastShootOutput(LOADER_OFF), 0);
+    EXPECT_LT(LastLoaderVel(), 0.0f);
 }
 
 }  // namespace

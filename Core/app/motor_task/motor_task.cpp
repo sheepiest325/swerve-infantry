@@ -58,7 +58,8 @@ void MotorTaskStart() {
             shoot.Tick(dt);
 #endif
 
-            // 统一 flush 所有驱动类型 (无实例时立即返回)
+            // DM 使能维护 (掉使能后自愈), 再统一 flush 所有驱动类型 (无实例时立即返回)
+            DmDriver::MaintainAll();
             DjiDriver::FlushAll();
             DmDriver::FlushAll();
             HtDriver::FlushAll();

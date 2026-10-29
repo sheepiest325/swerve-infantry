@@ -7,7 +7,10 @@ DmDriver* DmDriver::instances_[MAX_MOTORS]{};
 uint8_t DmDriver::instance_count_ = 0;
 
 // ---- 构造函数 ----
-DmDriver::DmDriver(const DmDriverConfig& cfg) {
+DmDriver::DmDriver(const DmDriverConfig& cfg)
+    : mode_(cfg.mode),
+      cmd_id_(cfg.cmd_id ? cfg.cmd_id : cfg.tx_id),
+      tx_len_(cfg.mode == DmControlMode::VELOCITY ? 4 : 8) {
     // 创建 SAL CAN 实例
     sal::CanInstance::CanConfig can_cfg{};
     can_cfg.handle = cfg.can_handle;
@@ -26,14 +29,26 @@ DmDriver::DmDriver(const DmDriverConfig& cfg) {
         instances_[instance_count_++] = this;
     }
 
-    // 使能电机并校准编码器零位
+    // 使能电机
     SendModeCmd(DmModeCmd::MOTOR_MODE);
-    SendModeCmd(DmModeCmd::ZERO_POSITION);
+    // 仅在需要绝对零位时校准 (写 Flash, 默认关闭)
+    if (cfg.zero_on_init)
+        SendModeCmd(DmModeCmd::ZERO_POSITION);
 }
 
-// ---- 纯力矩模式 ----
-void DmDriver::SetOutput(float torque) {
-    SetMitOutput(0, 0, 0, 0, torque);
+// ---- 控制输出（按模式分派） ----
+void DmDriver::SetOutput(float output) {
+    if (mode_ == DmControlMode::VELOCITY) {
+        // 入参 deg/s → rad/s, 限幅后打包 4 字节 float 速度帧 (小端, STM32 原生)
+        float vel = math::Clamp(output * math::DEGREE_2_RAD,
+                                dm_motor::V_MIN, dm_motor::V_MAX);
+        std::memcpy(tx_buf_, &vel, sizeof(float));
+        tx_buf_[4] = tx_buf_[5] = tx_buf_[6] = tx_buf_[7] = 0;
+        tx_pending_ = true;
+    } else {
+        // MIT: 纯力矩 (Kp=Kd=pos=vel=0)
+        SetMitOutput(0, 0, 0, 0, output);
+    }
 }
 
 // ---- 全 MIT 五参数控制 ----
@@ -59,9 +74,64 @@ void DmDriver::SetMitOutput(float pos, float vel,
 
 // ---- 模式命令 ----
 void DmDriver::SendModeCmd(DmModeCmd cmd) {
+    // 记录使能意图, 供 MaintainAll 门控自动重使能
+    if (cmd == DmModeCmd::MOTOR_MODE)
+        want_enable_ = true;
+    else if (cmd == DmModeCmd::RESET_MODE)
+        want_enable_ = false;
+
     sal::CanMsg msg{};
     mit_codec::PackModeFrame(msg.data, static_cast<uint8_t>(cmd));
+    msg.len = 8;           // 特殊帧固定 8 字节
+    msg.std_id = cmd_id_;  // 使能/零位帧发送 ID (可与控制帧 ID 不同)
     can_->CanTransmit(msg);
+}
+
+// ---- 使能维护 ----
+void DmDriver::MaintainAll() {
+    // 故障态重试节流 (1kHz 下约 200ms 一次), 避免刷屏
+    constexpr uint16_t FAULT_RETRY_PERIOD = 200;
+    // 离线态重发使能周期 (1kHz 下约 100ms), 防止使能帧丢失后永远无法使能
+    constexpr uint16_t OFFLINE_RETRY_PERIOD = 100;
+
+    for (uint8_t i = 0; i < instance_count_; ++i) {
+        auto* drv = instances_[i];
+
+        // 应用层主动失能(如拨盘 STOP 自由滑行): 不自动重使能, 清维护状态
+        if (!drv->want_enable_) {
+            drv->reenable_pending_ = false;
+            drv->fault_retry_cnt_ = 0;
+            drv->offline_retry_cnt_ = 0;
+            continue;
+        }
+
+        // 离线→上线边沿: 重发一次使能
+        if (drv->reenable_pending_) {
+            drv->reenable_pending_ = false;
+            drv->offline_retry_cnt_ = 0;
+            drv->SendModeCmd(DmModeCmd::MOTOR_MODE);
+        }
+
+        // 持续离线且想使能: 周期性重发使能帧, 防止首帧丢失/电机晚上电
+        if (!drv->IsOnline()) {
+            if (++drv->offline_retry_cnt_ >= OFFLINE_RETRY_PERIOD) {
+                drv->offline_retry_cnt_ = 0;
+                drv->SendModeCmd(DmModeCmd::MOTOR_MODE);
+            }
+            continue;
+        }
+
+        // 故障态(过温/过流/过压/过载等): 节流清错 + 重使能
+        if (drv->IsFaulted()) {
+            if (++drv->fault_retry_cnt_ >= FAULT_RETRY_PERIOD) {
+                drv->fault_retry_cnt_ = 0;
+                drv->SendModeCmd(DmModeCmd::CLEAR_ERROR);
+                drv->SendModeCmd(DmModeCmd::MOTOR_MODE);
+            }
+        } else {
+            drv->fault_retry_cnt_ = 0;
+        }
+    }
 }
 
 // ---- 批量发送 ----
@@ -73,6 +143,7 @@ void DmDriver::FlushAll() {
 
         sal::CanMsg msg{};
         std::memcpy(msg.data, drv->tx_buf_, 8);
+        msg.len = drv->tx_len_;  // MIT=8, 速度模式=4 (手册规定速度帧仅 4 字节)
         drv->can_->CanTransmit(msg);
         drv->tx_pending_ = false;
 
@@ -86,12 +157,32 @@ void DmDriver::DecodeFeedback(const uint8_t* data) {
     using namespace dm_motor;
     using namespace mit_codec;
 
+    // 离线→上线边沿: 标记需重发使能 (通讯恢复/电机上电晚于主控时自愈)
+    if (online_cnt_ >= OFFLINE_THRESHOLD)
+        reenable_pending_ = true;
     online_cnt_ = 0;
+
+    // D[0] 高 4 位 = 状态/故障码 (手册 P6: ID|ERR<<4)
+    last_state_ = data[0] >> 4;
 
     auto& fb = dm_fb_;
     fb.position = UintToFloat(
         (static_cast<uint16_t>(data[1]) << 8) | data[2],
         P_MIN, P_MAX, 16);
+
+    // 多圈累加: position 限幅在 ±12.5rad, 连续旋转会从 +P_MAX 回绕到 P_MIN,
+    // 检测跨越回绕点(跳变 > 半个量程)并补偿, 得到真实多圈角度
+    constexpr float SPAN = P_MAX - P_MIN;  // 25 rad
+    if (!pos_init_) {
+        last_raw_pos_ = fb.position;
+        pos_init_ = true;
+    }
+    float d = fb.position - last_raw_pos_;
+    if (d < -SPAN * 0.5f)
+        pos_accum_ += SPAN;
+    else if (d > SPAN * 0.5f)
+        pos_accum_ -= SPAN;
+    last_raw_pos_ = fb.position;
 
     fb.velocity = UintToFloat(
         (static_cast<uint16_t>(data[3]) << 4) | (data[4] >> 4),
@@ -104,8 +195,8 @@ void DmDriver::DecodeFeedback(const uint8_t* data) {
     fb.t_mos   = static_cast<float>(data[6]);
     fb.t_rotor = static_cast<float>(data[7]);
 
-    // 映射到 MotorMeasure（角度/速度转为 deg 单位）
+    // 映射到 MotorMeasure（角度/速度转为 deg 单位, total_angle 为多圈累加值）
     auto& m = measure_;
-    m.total_angle = fb.position * math::RAD_2_DEGREE;
+    m.total_angle = (fb.position + pos_accum_) * math::RAD_2_DEGREE;
     m.speed_aps   = fb.velocity * math::RAD_2_DEGREE;
 }

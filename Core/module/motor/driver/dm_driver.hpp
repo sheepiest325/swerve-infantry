@@ -29,6 +29,12 @@ enum class DmModeCmd : uint8_t {
     CLEAR_ERROR   = 0xFB,   // 清除电机过热错误
 };
 
+/// DM 电机控制模式（在达妙上位机中选定，决定 CAN 数据帧格式）
+enum class DmControlMode : uint8_t {
+    MIT,       // MIT 五参数 (pos/vel/kp/kd/torque)，SetOutput 输入为力矩 N·m
+    VELOCITY,  // 速度模式，4 字节 float 速度帧，SetOutput 输入为 deg/s（内部转 rad/s）
+};
+
 /// DM 电机 MIT 协议反馈（原始 float 值）
 struct DmFeedback {
     float position = 0;   // rad
@@ -41,23 +47,29 @@ struct DmFeedback {
 /// DM 电机驱动配置
 struct DmDriverConfig {
     CAN_HandleTypeDef* can_handle = nullptr;
-    uint32_t tx_id = 0;   // 主控 → 电机
-    uint32_t rx_id = 0;   // 电机 → 主控
+    uint32_t tx_id = 0;        // 控制帧发送 ID (MIT=CAN_ID; 速度模式=0x200+CAN_ID)
+    uint32_t rx_id = 0;        // 反馈帧 ID (Master ID / MST_ID)
+    uint32_t cmd_id = 0;       // 使能/零位特殊帧发送 ID; 0 = 同 tx_id
+    DmControlMode mode = DmControlMode::MIT;
+    bool zero_on_init = false; // 构造时是否发送零位命令(写 Flash, 仅需绝对零位的场景开启)
 };
 
-/// DM (达妙) 电机驱动（MIT 协议，单电机独立发送）
+/// DM (达妙) 电机驱动（MIT / 速度模式，单电机独立发送）
 ///
 /// 负责:
-///   - MIT 协议帧编解码
+///   - MIT / 速度模式帧编解码
 ///   - 接收 CAN 反馈并解析 position/velocity/torque/温度
-///   - 支持纯力矩模式 (SetOutput) 和全 MIT 五参数控制 (SetMitOutput)
+///   - MIT 模式: SetOutput 为纯力矩, SetMitOutput 为全五参数
+///   - 速度模式: SetOutput 为速度设定值 (deg/s, 电机内部闭环)
 ///   - 静态 FlushAll() 逐一发送所有已注册实例的控制帧
 ///
 /// 反馈到 MotorMeasure 的映射:
-///   total_angle ← position × RAD_2_DEGREE (deg)
+///   total_angle ← 多圈累加后的 position × RAD_2_DEGREE (deg)
+///       (MIT 反馈 position 限幅 ±12.5rad, 连续旋转会回绕; 驱动内部跨零累加,
+///        拨弹盘等多圈定位场景依赖此累加值)
 ///   speed_aps   ← velocity × RAD_2_DEGREE (deg/s)
 ///   ecd 相关字段不使用（MIT 电机无原始编码器值）
-///   原始 float 数据通过 DmMeasure() 获取
+///   原始 float 数据(瞬时, 未累加)通过 DmMeasure() 获取
 class DmDriver {
 public:
     static constexpr uint8_t MAX_MOTORS        = 4;
@@ -65,8 +77,10 @@ public:
 
     explicit DmDriver(const DmDriverConfig& cfg);
 
-    /// 设置控制输出（纯力矩模式：Kp=0, Kd=0, pos=0, vel=0）
-    void SetOutput(float torque);
+    /// 设置控制输出。
+    /// MIT 模式: 入参为力矩 N·m（纯力矩，Kp=Kd=pos=vel=0）。
+    /// 速度模式: 入参为速度 deg/s（与 CascadePid 速度单位一致，内部转 rad/s）。
+    void SetOutput(float output);
 
     /// 全 MIT 五参数控制
     void SetMitOutput(float pos, float vel, float kp, float kd, float torque);
@@ -90,6 +104,15 @@ public:
     /// 发送模式命令（使能/停止/零位/清错）
     void SendModeCmd(DmModeCmd cmd);
 
+    /// 反馈帧 D[0] 高 4 位的状态/故障码 (0/1=正常, 8~E=故障, 见手册)
+    uint8_t State() const { return last_state_; }
+    bool IsFaulted() const { return last_state_ >= 0x8; }
+
+    /// 自动维护使能: 离线→上线边沿、故障态时重发使能(必要时先清错)。
+    /// 每控制周期调用一次; 不会触碰正常运行的电机, 避免抖动。
+    /// DM 在通讯丢失/过温/过流后会退出使能且不自恢复, 靠此恢复。
+    static void MaintainAll();
+
     /// 批量发送所有已注册实例的控制帧
     static void FlushAll();
 
@@ -100,9 +123,25 @@ private:
     MotorMeasure measure_{};
     DmFeedback dm_fb_{};
     sal::CanInstance* can_ = nullptr;
+    DmControlMode mode_ = DmControlMode::MIT;
+    uint32_t cmd_id_ = 0;        // 使能/零位帧发送 ID
+    uint8_t tx_len_ = 8;         // 控制帧 DLC (MIT=8, 速度模式=4)
     uint8_t tx_buf_[8] = {};
     bool tx_pending_ = false;
     uint16_t online_cnt_ = OFFLINE_THRESHOLD;
+
+    // 多圈角度累加状态（仅在 DecodeFeedback / ISR 中写）
+    float last_raw_pos_ = 0;   // 上次反馈的瞬时 position (rad)
+    float pos_accum_    = 0;    // 累计回绕补偿 (rad)
+    bool  pos_init_     = false; // 首帧标志, 避免初始假跳变
+
+    // 使能维护状态
+    uint8_t last_state_       = 0;      // 反馈 D[0] 高 4 位状态/故障码
+    bool    reenable_pending_ = false;  // 离线→上线边沿置位 (ISR 置, MaintainAll 消费)
+    uint16_t fault_retry_cnt_ = 0;      // 故障态重使能节流计数
+    uint16_t offline_retry_cnt_ = 0;   // 离线态重使能节流计数
+    bool    want_enable_      = false;  // 使能意图: MOTOR_MODE→true, RESET_MODE→false;
+                                        // 为 false 时 MaintainAll 不自动重使能(尊重主动失能)
 
     // ---- 静态实例注册 ----
     static DmDriver* instances_[MAX_MOTORS];

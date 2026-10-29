@@ -27,6 +27,8 @@ namespace sal
         // 将CanInstance声明为友元,避免module访问*instance
         friend class CanInstance;
         uint8_t data[8];
+        uint8_t len = MX_CAN_MSG_LEN; // 本帧 DLC, 默认 8; 变长帧(如 DM 速度帧 4 字节)按需设置
+        uint32_t std_id = 0;          // 本帧发送 StdId; 0 = 用实例默认 tx_id, 非0 = 覆盖(如 DM 使能帧走基础 ID)
 
     private:
         CanInstance *instance; // 指向发送这一帧的实例,用于发送完成回调函数

@@ -94,12 +94,14 @@ inline constexpr float REDUCTION_RATIO_WHEEL   = 19.0f;
 // ======================== 发射 ========================
 
 inline constexpr float ONE_BULLET_DELTA_ANGLE  = 36.0f;   // 度
-inline constexpr float REDUCTION_RATIO_LOADER  = 36.0f;
+// DM4310 直驱拨盘: 反馈已是输出轴(自身减速箱之后)角度, 仅算电机输出轴→拨盘的额外传动
+inline constexpr float REDUCTION_RATIO_LOADER  = 1.0f;
 
 // 摩擦轮默认转速 (deg/s, 需实测标定)
 inline constexpr float FRICTION_DEFAULT_SPEED  = 5000.0f;
-// 拨弹盘连发转速 (deg/s)
-inline constexpr float LOADER_BURST_SPEED      = 3600.0f;
+// 拨弹盘连发转速 (deg/s). DM4310 直驱: 额定 120rpm≈720deg/s, 空载 200rpm≈1200deg/s;
+// 按实际射频实测标定, 勿超空载上限
+inline constexpr float LOADER_BURST_SPEED      = 720.0f;
 
 // ======================== 电机 CAN 句柄 ========================
 
@@ -163,24 +165,26 @@ inline constexpr float FRICTION_SPEED_KD         = 0.0f;
 inline constexpr float FRICTION_SPEED_MAX_OUT    = 14.65f;
 inline constexpr float FRICTION_SPEED_INTEGRAL_LIMIT = 3.66f;
 
-// 拨弹盘 M2006 — 速度环 (输出单位: A)
-inline constexpr float LOADER_SPEED_KP           = 0.01f;
-inline constexpr float LOADER_SPEED_KI           = 0.001f;
-inline constexpr float LOADER_SPEED_KD           = 0.0f;
-inline constexpr float LOADER_SPEED_MAX_OUT      = 10.0f;
-inline constexpr float LOADER_SPEED_INTEGRAL_LIMIT = 3.0f;
-
-// 拨弹盘 M2006 — 角度环 (输出: deg/s 速度参考, 不受电流换算影响)
+// 拨弹盘 DM4310 — 速度模式: 电机内部跑速度环, 主控只做角度外环
+// 角度环 (输出: deg/s 速度设定值, 直接下发给电机速度模式)
 inline constexpr float LOADER_ANGLE_KP           = 8.0f;
 inline constexpr float LOADER_ANGLE_KI           = 0.0f;
 inline constexpr float LOADER_ANGLE_KD           = 0.0f;
-inline constexpr float LOADER_ANGLE_MAX_OUT      = 500.0f;
+inline constexpr float LOADER_ANGLE_MAX_OUT      = 500.0f;  // deg/s, 单发/三连逼近速度上限
 
 // 摩擦轮 motor_id (CAN2, 避开底盘 ID 1-4)
 inline constexpr uint8_t FRICTION_L_MOTOR_ID     = 5;
 inline constexpr uint8_t FRICTION_R_MOTOR_ID     = 6;
-// 拨弹盘 motor_id
-inline constexpr uint8_t LOADER_MOTOR_ID         = 7;
+
+// 拨弹盘 DM4310 CAN 配置 (达妙上位机设定值, CAN2 总线)
+//   达妙速度模式 (手册 P8): 控制帧 ID = 0x200 + CAN_ID, 数据 4 字节 float 速度
+//   反馈帧 ID = Master ID (MST_ID)
+//   已避开 CAN2 上 DJI 占用: 命令 0x200/0x1FF, 反馈 0x201~0x206
+inline constexpr uint32_t LOADER_DM_CAN_ID       = 0x07;  // 电机 CAN_ID (SlaveID)
+inline constexpr uint32_t LOADER_DM_MST_ID       = 0x17;  // 反馈 Master ID
+inline constexpr uint32_t LOADER_DM_TX_ID        = 0x200 + LOADER_DM_CAN_ID;  // 速度帧 0x207
+// 速度模式: 使能帧和控制帧都发到 0x200+CAN_ID (MIT 模式才用基础 CAN_ID)
+inline constexpr uint32_t LOADER_DM_CMD_ID       = LOADER_DM_TX_ID;  // 0x207
 
 // ======================== 双板通信 ========================
 

@@ -128,6 +128,7 @@ rmec_add_flow_test(test_shoot_loader
     flow/test_shoot_loader.cpp
     ${RMEC_CORE}/app/motor_task/shoot_motors.cpp
     ${RMEC_CORE}/module/motor/driver/dji_driver.cpp
+    ${RMEC_CORE}/module/motor/driver/dm_driver.cpp
     ${RMEC_CORE}/module/algorithm/pid_controller.cpp
     ${RMEC_CORE}/sal/log/log.cc
 )

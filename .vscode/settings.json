@@ -91,5 +91,9 @@
     "clangd.arguments": [
         "--query-driver=/opt/homebrew/bin/arm-none-eabi-*"
     ],
-    "cortex-debug.variableUseNaturalFormat": false
+    "cortex-debug.variableUseNaturalFormat": false,
+    // MSYS2 无独立 arm-none-eabi-gdb 包, 该 exe 由 gdb-multiarch(支持 ARM) 复制而来
+    // (路径随本机工具链位置而定; 若不是 MSYS2 UCRT64 请改这两项)
+    "cortex-debug.gdbPath": "C:/msys64/ucrt64/bin/arm-none-eabi-gdb.exe",
+    "cortex-debug.armToolchainPath": "C:/msys64/ucrt64/bin"
 }

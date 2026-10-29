@@ -142,7 +142,11 @@ namespace sal
         if (fifo->size())
         {
             CanMsg &msg = fifo->front();
-            HAL_CAN_AddTxMessage(msg.instance->handle_, &msg.instance->tx_header_, msg.data, &msg.instance->tx_mailbox_);
+            auto *ins = msg.instance;
+            // 每帧按需设置 DLC / StdId (默认值复现原行为: DLC=8, StdId=实例 tx_id)
+            ins->tx_header_.DLC = msg.len;
+            ins->tx_header_.StdId = msg.std_id ? msg.std_id : ins->tx_id_;
+            HAL_CAN_AddTxMessage(ins->handle_, &ins->tx_header_, msg.data, &ins->tx_mailbox_);
         }
     }
 
