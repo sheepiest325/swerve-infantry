@@ -4,7 +4,7 @@
 // 默认 ONE_BOARD; 构建系统可用 -DCHASSIS_BOARD / -DGIMBAL_BOARD 注入覆盖 (CI 矩阵用)
 
 #if !defined(ONE_BOARD) && !defined(CHASSIS_BOARD) && !defined(GIMBAL_BOARD)
-#define ONE_BOARD
+#define CHASSIS_BOARD
 #endif
 
 #if !defined(ONE_BOARD) && !defined(CHASSIS_BOARD) && !defined(GIMBAL_BOARD)
@@ -91,27 +91,25 @@ inline constexpr float CENTER_GIMBAL_OFFSET_Y  = 0.0f;
 inline constexpr float RADIUS_WHEEL            = 60.0f;   // mm
 inline constexpr float REDUCTION_RATIO_WHEEL   = 19.0f;
 
-// ======================== 发射 ========================
-
+// ======================== 发射 (云台板, 底盘板不使用) ========================
+#if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
 inline constexpr float ONE_BULLET_DELTA_ANGLE  = 36.0f;   // 度
-// DM4310 直驱拨盘: 反馈已是输出轴(自身减速箱之后)角度, 仅算电机输出轴→拨盘的额外传动
 inline constexpr float REDUCTION_RATIO_LOADER  = 1.0f;
-
-// 摩擦轮默认转速 (deg/s, 需实测标定)
 inline constexpr float FRICTION_DEFAULT_SPEED  = 5000.0f;
-// 拨弹盘连发转速 (deg/s). DM4310 直驱: 额定 120rpm≈720deg/s, 空载 200rpm≈1200deg/s;
-// 按实际射频实测标定, 勿超空载上限
 inline constexpr float LOADER_BURST_SPEED      = 720.0f;
+#endif
 
 // ======================== 电机 CAN 句柄 ========================
 
 #define CHASSIS_CAN_HANDLE  hcan2
 #define YAW_CAN_HANDLE      hcan1
 #define PITCH_CAN_HANDLE    hcan1
+#if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
 #define FRICTION_CAN_HANDLE hcan2
 #define LOADER_CAN_HANDLE   hcan2
+#endif
 
-// ======================== 底盘电机 PID ========================
+// ======================== 底盘驱动电机 PID ========================
 
 // M3508 速度环 (输出单位: A)
 inline constexpr float CHASSIS_SPEED_KP          = 0.0122f;
@@ -123,6 +121,33 @@ inline constexpr float CHASSIS_SPEED_INTEGRAL_LIMIT = 3.66f;
 // 功率模型: M3508 减速比 19:1, 输入已经是安培
 inline constexpr float CHASSIS_OUTPUT_TO_TORQUE =
     0.3f * (3591.0f / 187.0f);
+
+// 驱动电机 M3508 CAN ID (#1-#4, 命令帧 0x200)
+inline constexpr uint8_t DRIVE_LF_MOTOR_ID = 1;
+inline constexpr uint8_t DRIVE_RF_MOTOR_ID = 2;
+inline constexpr uint8_t DRIVE_LB_MOTOR_ID = 3;
+inline constexpr uint8_t DRIVE_RB_MOTOR_ID = 4;
+
+// ======================== 底盘舵向电机 PID ========================
+
+// GM6020 角度环 (外环, 输出: deg/s 速度参考)
+inline constexpr float STEER_ANGLE_KP             = 8.0f;   // TODO: 实测调参
+inline constexpr float STEER_ANGLE_KI             = 0.0f;
+inline constexpr float STEER_ANGLE_KD             = 0.0f;
+inline constexpr float STEER_ANGLE_MAX_OUT        = 500.0f;
+
+// GM6020 速度环 (内环, 输出单位: V)
+inline constexpr float STEER_SPEED_KP             = 0.04f;  // TODO: 实测调参
+inline constexpr float STEER_SPEED_KI             = 0.008f; // TODO: 实测调参
+inline constexpr float STEER_SPEED_KD             = 0.0f;
+inline constexpr float STEER_SPEED_MAX_OUT        = 24.0f;
+inline constexpr float STEER_SPEED_INTEGRAL_LIMIT = 8.0f;
+
+// 舵向电机 GM6020 CAN ID (#1-#4, 命令帧 0x1FF)
+inline constexpr uint8_t STEER_LF_MOTOR_ID = 1;
+inline constexpr uint8_t STEER_RF_MOTOR_ID = 2;
+inline constexpr uint8_t STEER_LB_MOTOR_ID = 3;
+inline constexpr uint8_t STEER_RB_MOTOR_ID = 4;
 
 // ======================== 云台电机 PID ========================
 
@@ -156,7 +181,8 @@ inline constexpr float PITCH_SPEED_INTEGRAL_LIMIT = 8.0f;
 inline constexpr uint8_t YAW_MOTOR_ID            = 1;
 inline constexpr uint8_t PITCH_MOTOR_ID          = 2;
 
-// ======================== 发射电机 PID ========================
+// ======================== 发射电机 PID (云台板, 底盘板不使用) ========================
+#if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
 
 // 摩擦轮 M3508 — 速度环 (输出单位: A)
 inline constexpr float FRICTION_SPEED_KP         = 0.0122f;
@@ -185,6 +211,8 @@ inline constexpr uint32_t LOADER_DM_MST_ID       = 0x17;  // 反馈 Master ID
 inline constexpr uint32_t LOADER_DM_TX_ID        = 0x200 + LOADER_DM_CAN_ID;  // 速度帧 0x207
 // 速度模式: 使能帧和控制帧都发到 0x200+CAN_ID (MIT 模式才用基础 CAN_ID)
 inline constexpr uint32_t LOADER_DM_CMD_ID       = LOADER_DM_TX_ID;  // 0x207
+
+#endif // ONE_BOARD || GIMBAL_BOARD
 
 // ======================== 双板通信 ========================
 
