@@ -91,23 +91,20 @@ inline constexpr float CENTER_GIMBAL_OFFSET_Y  = 0.0f;
 inline constexpr float RADIUS_WHEEL            = 60.0f;   // mm
 inline constexpr float REDUCTION_RATIO_WHEEL   = 19.0f;
 
-// ======================== 发射 (云台板, 底盘板不使用) ========================
-#if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
+// ======================== 发射 ========================
+
 inline constexpr float ONE_BULLET_DELTA_ANGLE  = 36.0f;   // 度
 inline constexpr float REDUCTION_RATIO_LOADER  = 1.0f;
 inline constexpr float FRICTION_DEFAULT_SPEED  = 5000.0f;
 inline constexpr float LOADER_BURST_SPEED      = 720.0f;
-#endif
 
 // ======================== 电机 CAN 句柄 ========================
 
 #define CHASSIS_CAN_HANDLE  hcan2
 #define YAW_CAN_HANDLE      hcan1
 #define PITCH_CAN_HANDLE    hcan1
-#if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
 #define FRICTION_CAN_HANDLE hcan2
 #define LOADER_CAN_HANDLE   hcan2
-#endif
 
 // ======================== 底盘驱动电机 PID ========================
 
@@ -181,8 +178,7 @@ inline constexpr float PITCH_SPEED_INTEGRAL_LIMIT = 8.0f;
 inline constexpr uint8_t YAW_MOTOR_ID            = 1;
 inline constexpr uint8_t PITCH_MOTOR_ID          = 2;
 
-// ======================== 发射电机 PID (云台板, 底盘板不使用) ========================
-#if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
+// ======================== 发射电机 PID ========================
 
 // 摩擦轮 M3508 — 速度环 (输出单位: A)
 inline constexpr float FRICTION_SPEED_KP         = 0.0122f;
@@ -211,8 +207,6 @@ inline constexpr uint32_t LOADER_DM_MST_ID       = 0x17;  // 反馈 Master ID
 inline constexpr uint32_t LOADER_DM_TX_ID        = 0x200 + LOADER_DM_CAN_ID;  // 速度帧 0x207
 // 速度模式: 使能帧和控制帧都发到 0x200+CAN_ID (MIT 模式才用基础 CAN_ID)
 inline constexpr uint32_t LOADER_DM_CMD_ID       = LOADER_DM_TX_ID;  // 0x207
-
-#endif // ONE_BOARD || GIMBAL_BOARD
 
 // ======================== 双板通信 ========================
 
