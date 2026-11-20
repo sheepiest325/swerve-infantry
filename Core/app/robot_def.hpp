@@ -100,7 +100,7 @@ inline constexpr float LOADER_BURST_SPEED      = 720.0f;
 
 // ======================== 电机 CAN 句柄 ========================
 
-#define CHASSIS_CAN_HANDLE  hcan2
+#define CHASSIS_CAN_HANDLE  hcan1
 #define YAW_CAN_HANDLE      hcan1
 #define PITCH_CAN_HANDLE    hcan1
 #define FRICTION_CAN_HANDLE hcan2
@@ -109,11 +109,11 @@ inline constexpr float LOADER_BURST_SPEED      = 720.0f;
 // ======================== 底盘驱动电机 PID ========================
 
 // M3508 速度环 (输出单位: A)
-inline constexpr float CHASSIS_SPEED_KP          = 0.0122f;
-inline constexpr float CHASSIS_SPEED_KI          = 0.00122f;
+inline constexpr float CHASSIS_SPEED_KP          = 0.001f;
+inline constexpr float CHASSIS_SPEED_KI          = 0.002f;
 inline constexpr float CHASSIS_SPEED_KD          = 0.0f;
-inline constexpr float CHASSIS_SPEED_MAX_OUT     = 14.65f;
-inline constexpr float CHASSIS_SPEED_INTEGRAL_LIMIT = 3.66f;
+inline constexpr float CHASSIS_SPEED_MAX_OUT     = 2.0f;    // C620 堵转 2.5A
+inline constexpr float CHASSIS_SPEED_INTEGRAL_LIMIT = 1.0f;
 
 // 功率模型: M3508 减速比 19:1, 输入已经是安培
 inline constexpr float CHASSIS_OUTPUT_TO_TORQUE =
@@ -128,17 +128,19 @@ inline constexpr uint8_t DRIVE_RB_MOTOR_ID = 4;
 // ======================== 底盘舵向电机 PID ========================
 
 // GM6020 角度环 (外环, 输出: deg/s 速度参考)
-inline constexpr float STEER_ANGLE_KP             = 8.0f;   // TODO: 实测调参
+// 由参考项目换算: kp=5.3*6=31.8, kd=0.06*0.001*6=0.00036, max=2000*6=12000
+inline constexpr float STEER_ANGLE_KP             = 31.8f;
 inline constexpr float STEER_ANGLE_KI             = 0.0f;
-inline constexpr float STEER_ANGLE_KD             = 0.0f;
-inline constexpr float STEER_ANGLE_MAX_OUT        = 500.0f;
+inline constexpr float STEER_ANGLE_KD             = 0.00036f;
+inline constexpr float STEER_ANGLE_MAX_OUT        = 12000.0f;  // deg/s
 
-// GM6020 速度环 (内环, 输出单位: V)
-inline constexpr float STEER_SPEED_KP             = 0.04f;  // TODO: 实测调参
-inline constexpr float STEER_SPEED_KI             = 0.008f; // TODO: 实测调参
+// GM6020 速度环 (内环, 输出单位: A, 电流模式)
+// 由参考项目换算: kp=60/5461.3/6=0.00183, ki=0.36/0.001/5461.3/6=0.01099, max=16000/5461.3=2.93
+inline constexpr float STEER_SPEED_KP             = 0.00183f;
+inline constexpr float STEER_SPEED_KI             = 0.011f;
 inline constexpr float STEER_SPEED_KD             = 0.0f;
-inline constexpr float STEER_SPEED_MAX_OUT        = 24.0f;
-inline constexpr float STEER_SPEED_INTEGRAL_LIMIT = 8.0f;
+inline constexpr float STEER_SPEED_MAX_OUT        = 2.93f;   // A
+inline constexpr float STEER_SPEED_INTEGRAL_LIMIT = 0.366f;  // 2000/5461.3
 
 // 舵向电机 GM6020 CAN ID (#1-#4, 命令帧 0x1FF)
 inline constexpr uint8_t STEER_LF_MOTOR_ID = 1;

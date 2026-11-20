@@ -4,23 +4,17 @@
 
 #include <cmath>
 
-// 正方形布局: 各模块中心到底盘中心的 x/y 偏移 (mm)
-static constexpr float kHalfBase  = WHEEL_BASE  / 2.0f;
-static constexpr float kHalfTrack = TRACK_WIDTH / 2.0f;
+// 遥控器满杆值
+static constexpr float CH_FULL_SCALE = 660.0f;
 
-// LF, RF, LB, RB 的位置偏移 (x 正方向为前, y 正方向为左)
-static constexpr float kModuleX[4] = { +kHalfBase, +kHalfBase, -kHalfBase, -kHalfBase };
-static constexpr float kModuleY[4] = { +kHalfTrack, -kHalfTrack, +kHalfTrack, -kHalfTrack };
+// 摇杆满杆对应的舵向角速度 (deg/s)
+static constexpr float STEER_SENSITIVITY = 360.0f;
 
-// 驱动电机 M3508 CAN ID
-static constexpr uint8_t kDriveIds[4] = {
-    DRIVE_LF_MOTOR_ID, DRIVE_RF_MOTOR_ID, DRIVE_LB_MOTOR_ID, DRIVE_RB_MOTOR_ID
-};
+// 摇杆满杆对应的驱动轮速 (电机转子 deg/s)
+static constexpr float DRIVE_SENSITIVITY = 10000.0f;
 
-// 舵向电机 GM6020 CAN ID
-static constexpr uint8_t kSteerIds[4] = {
-    STEER_LF_MOTOR_ID, STEER_RF_MOTOR_ID, STEER_LB_MOTOR_ID, STEER_RB_MOTOR_ID
-};
+// 任务周期 (motor_task 1kHz)
+static constexpr float TASK_DT = 0.001f;
 
 // ---- 角度工具 ----
 
@@ -47,7 +41,7 @@ void ChassisMotors::OptimizeSteering(float target_deg, float current_deg,
 // ---- Init ----
 
 void ChassisMotors::Init() {
-    cmd_reader_ = chassis_cmd_topic.Subscribe();
+    rc_reader_ = remote_topic.Subscribe();
 
     // M3508 驱动电机: 速度环
     CascadePidConfig drive_cfg{};
@@ -79,103 +73,64 @@ void ChassisMotors::Init() {
         .integral_limit = STEER_SPEED_INTEGRAL_LIMIT,
     };
 
-    for (int i = 0; i < kModuleCount; ++i) {
-        DjiDriverConfig drv{};
-        drv.motor_type = DjiMotorType::M3508;
-        drv.can_handle = &CHASSIS_CAN_HANDLE;
-        drv.motor_id   = kDriveIds[i];
-        modules_[i].drive = new M(drv, drive_cfg);
+    // 单个舵轮: CAN1, 驱动 ID=1, 舵向 ID=1
+    DjiDriverConfig drv{};
+    drv.motor_type = DjiMotorType::M3508;
+    drv.can_handle = &CHASSIS_CAN_HANDLE;
+    drv.motor_id   = 1;
+    module_.drive = new M(drv, drive_cfg);
 
-        DjiDriverConfig steer_drv{};
-        steer_drv.motor_type = DjiMotorType::GM6020;
-        steer_drv.can_handle = &CHASSIS_CAN_HANDLE;
-        steer_drv.motor_id   = kSteerIds[i];
-        modules_[i].steer = new M(steer_drv, steer_cfg);
-
-        modules_[i].steer_offset_ecd = 0;  // TODO: 每个模块实测标定零位编码器值
-    }
-
-    PowerLimiterConfig pl_cfg{};
-    pl_cfg.model.output_to_torque = CHASSIS_OUTPUT_TO_TORQUE;
-    pl_cfg.motor_count = kModuleCount;
-    limiter_.Init(pl_cfg);
+    DjiDriverConfig steer_drv{};
+    steer_drv.motor_type = DjiMotorType::GM6020_CURRENT;
+    steer_drv.can_handle = &CHASSIS_CAN_HANDLE;
+    steer_drv.motor_id   = 1;
+    module_.steer = new M(steer_drv, steer_cfg);
 }
 
 // ---- Tick ----
 
 void ChassisMotors::Tick(float dt) {
-    cmd_reader_->Read(cmd_cache_);
+    rc_reader_->Read(rc_cache_);
 
-    // ZERO_FORCE: 全部失能
-    if (cmd_cache_.mode == ChassisMode::ZERO_FORCE) {
-        for (auto& mod : modules_) {
-            mod.drive->Disable();
-            mod.steer->Disable();
-            mod.drive->Update(dt);
-            mod.steer->Update(dt);
-        }
+    // 右拨杆下位 = ZERO_FORCE
+    bool enabled = (rc_cache_.sw_r == remote::SwitchPos::MID ||
+                    rc_cache_.sw_r == remote::SwitchPos::UP);
+
+    if (!enabled) {
+        module_.drive->Disable();
+        module_.steer->Disable();
+        module_.drive->Update(dt);
+        module_.steer->Update(dt);
+        steer_target_ = module_.steer->Measure().total_angle;
         return;
     }
 
-    float vx = cmd_cache_.vx, vy = cmd_cache_.vy, wz = cmd_cache_.wz;
+    module_.drive->Enable();
+    module_.steer->Enable();
 
-    // 舵轮逆运动学: 分解到各模块的速度矢量
-    float wheel_speeds[kModuleCount];
-    float steer_targets[kModuleCount];
-    float max_speed = 0;
+    // ---- 遥控器输入 ----
+    // 右摇杆 X → 舵向角速度指令, 积分到 steer_target_
+    float steer_rate = static_cast<float>(rc_cache_.ch_r_x) / CH_FULL_SCALE
+                       * STEER_SENSITIVITY;
+    steer_target_ += steer_rate * dt;
 
-    for (int i = 0; i < kModuleCount; ++i) {
-        float dx = vx - wz * kModuleY[i];
-        float dy = vy + wz * kModuleX[i];
-        float speed = std::sqrt(dx * dx + dy * dy);
-        float angle = std::atan2(dy, dx) * math::RAD_2_DEGREE;
+    // 左摇杆 Y → 驱动轮速指令 (deg/s)
+    float raw_drive = static_cast<float>(rc_cache_.ch_l_y) / CH_FULL_SCALE
+                      * DRIVE_SENSITIVITY;
 
-        wheel_speeds[i]   = speed;
-        steer_targets[i]  = angle;
-        if (speed > max_speed) max_speed = speed;
-    }
+    // 零交叉优化
+    float opt_steer_deg;
+    float drive_sign;
+    OptimizeSteering(steer_target_,
+                     module_.steer->Measure().total_angle,
+                     opt_steer_deg, drive_sign);
 
-    // 归一化: 如果最大轮速超过电机能力则等比缩放
-    // TODO: 替换为实际电机最大转速 (deg/s)
-    constexpr float kMaxWheelSpeed = 20000.0f;
-    if (max_speed > kMaxWheelSpeed) {
-        float scale = kMaxWheelSpeed / max_speed;
-        for (auto& s : wheel_speeds) s *= scale;
-    }
+    module_.steer->SetRef(opt_steer_deg);
+    module_.drive->SetRef(raw_drive * drive_sign);
 
-    // 各模块设置目标
-    M* drive_motors[kModuleCount];
-    for (int i = 0; i < kModuleCount; ++i) {
-        auto& mod = modules_[i];
-        mod.drive->Enable();
-        mod.steer->Enable();
+    float steer_output = module_.steer->ComputeOutput(dt);
+    module_.steer->ApplyOutput(steer_output);
 
-        float current_steer = mod.steer->Measure().total_angle;
-        float opt_steer, drive_sign;
-        OptimizeSteering(steer_targets[i], current_steer, opt_steer, drive_sign);
-
-        mod.steer->SetRef(opt_steer);
-        mod.drive->SetRef(wheel_speeds[i] * drive_sign);
-
-        float steer_output = mod.steer->ComputeOutput(dt);
-        mod.steer->ApplyOutput(steer_output);
-
-        drive_motors[i] = mod.drive;
-    }
-
-    // 驱动电机: PID + 功率限制
-    PowerMotorState states[kModuleCount] = {};
-    for (int i = 0; i < kModuleCount; ++i) {
-        states[i].pid_output    = drive_motors[i]->ComputeOutput(dt);
-        states[i].speed_rad     = drive_motors[i]->Measure().speed_aps * math::DEGREE_2_RAD;
-        states[i].set_speed_rad = drive_motors[i]->GetRef().target * math::DEGREE_2_RAD;
-        states[i].max_output    = CHASSIS_SPEED_MAX_OUT;
-    }
-
-    limiter_.UpdateEnergyLoop(cmd_cache_.power_limit, cmd_cache_.buffer_energy,
-                              cmd_cache_.measured_power, dt);
-    limiter_.Limit(states, kModuleCount);
-
-    for (int i = 0; i < kModuleCount; ++i)
-        drive_motors[i]->ApplyOutput(states[i].pid_output);
+    float drive_output = module_.drive->ComputeOutput(dt);
+    module_.drive->ApplyOutput(drive_output);
 }

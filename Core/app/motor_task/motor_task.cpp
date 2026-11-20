@@ -9,7 +9,7 @@
 static ChassisMotors chassis;
 #endif
 
-#if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
+#if defined(GIMBAL_BOARD)          // ONE_BOARD 调试期间只跑底盘，跳过云台/射击
 #include "gimbal_motors.hpp"
 #include "shoot_motors.hpp"
 static GimbalMotors gimbal;
@@ -29,7 +29,7 @@ void MotorTaskStart() {
 #if defined(ONE_BOARD) || defined(CHASSIS_BOARD)
     chassis.Init();
 #endif
-#if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
+#if defined(GIMBAL_BOARD)
     gimbal.Init();
     shoot.Init();
 #endif
@@ -48,13 +48,13 @@ void MotorTaskStart() {
             float dt = motor_dwt.DwtGetDeltaT();
 
             // 全部 1kHz 更新
-#if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
+#if defined(GIMBAL_BOARD)
             gimbal.Tick(dt);
 #endif
 #if defined(ONE_BOARD) || defined(CHASSIS_BOARD)
             chassis.Tick(dt);
 #endif
-#if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
+#if defined(GIMBAL_BOARD)
             shoot.Tick(dt);
 #endif
 
