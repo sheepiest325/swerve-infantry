@@ -1,13 +1,122 @@
 # powerful_framework 开发规范
 
+RoboMaster 舵轮步兵电控固件：STM32F407 + FreeRTOS + C++17，单片机上跑全部控制（底盘、云台、发射、姿态解算、裁判系统），电机环 1 kHz。总体介绍见 `README.md`，各层细节见 `Core/sal/sal.md`、`Core/module/README.md`、`Core/app/ARCHITECTURE.md`。
+
+这是比赛用固件，设计取舍按比赛来：车和调试器都在手边，硬件改动频繁，阵亡和复活是比赛中的正常流程，车停下就会挨打。量产产品的做法（故障码体系、故障锁存后人工清错、Flash 参数存储、硬件在环 CI）不照搬。
+
+## 设计哲学
+
+1. **编译期能定的不留到运行期。** 多态用模板组合（`Motor<Driver, Controller>`、`Remote<Protocol>`、`CanComm<Tx, Rx>`），不用虚函数。接口契约用 `static_assert` 检查，不满足时给出能读懂的错误信息。参数之间的约束也写成 `static_assert`（例如摇杆灵敏度必须低于角度环限幅）。
+2. **正交组合。** 协议编解码（Driver）和控制算法（Controller）分开写，换电机或换算法只改组合，不复制代码。
+3. **数据流由 App 层编排。** 模块是纯数据源或纯算法，不持有 Topic，不知道谁在用它的数据；回调由 App 层注入（例如 `remote_task` 把 `remote_topic.Publish` 注入给 `Remote`）。
+4. **控制量带物理单位。** Driver 的 `SetOutput` 收物理量（A、V、N·m），换算成 CAN 原始值在 Driver 内部完成。常量和接口在名字或注释里写清单位和坐标方向。
+5. **失败要看得见。** 硬件初始化失败时降级并让上层知道（例如 IMU 初始化失败时 `InsIsReady()` 为 false，云台不进陀螺仪模式），不拿全零或旧数据当真值。配置错误（重复 CAN ID、ID 越界）在启动时直接停住，不带病运行。
+6. **断了就卸力，恢复后自动接管。**
+   - 失去控制输入（遥控离线、双板通信断开）时，受它控制的执行器卸力。
+   - 裁判系统断电和复活（0x0201 里 gimbal、chassis、shooter 三路供电位）是比赛的正常流程，不当作故障锁存：供电恢复后自动接管，不需要操作手重新使能；在恢复的那一拍清 PID 状态，从当前位置接管（参考大 Yaw 的在线保持和上力边沿清积分）。
+   - 单个执行器掉线时，只停它和与它耦合的部分（例如舵向电机掉线时，同一轮组的驱动电机也停），其余继续工作。
+   - 新增执行器时先想清楚：数据断了以后它输出什么，恢复的那一拍它怎么接管。
+7. **每样新东西对应一个真实需要。** 真实需要指实车功能，或真实会发生的故障。不为没提出的需求加参数、模板参数、抽象层。
+8. **参数和标定写成代码常量。** 改参数就是改 `robot_def.hpp` 里的常量再重新烧录：调试器在手边，改动历史留在 git 里。不做 Flash 参数存储。
+
+## 架构
+
+### 分层与依赖方向
+
+```
+app     FreeRTOS 任务编排、整车模式、板型组装（Core/app）
+ ↓
+module  电机、IMU、遥控、裁判、视觉、双板通信、算法（Core/module）
+ ↓
+sal     HAL 外设的 C++ 封装：CAN/UART/SPI/I2C/GPIO/PWM/DWT/Flash/USB/日志（Core/sal）
+ ↓
+HAL / CMSIS / FreeRTOS / CMSIS-DSP
+```
+
+- 只能向下依赖。module 不 include app 的头文件（`robot_def.hpp`、`robot_topics.hpp`、`*_task.hpp`）；app 不直接调用 HAL。
+- 纯算法放 `module/algorithm/` 等不依赖 SAL 的文件里，保持能在宿主机上编译测试。
+- 板型差异（`ONE_BOARD` / `CHASSIS_BOARD` / `GIMBAL_BOARD`）只允许出现在 app 层。
+
+### 数据流
+
+```
+输入源（遥控 ISR、视觉、裁判、IMU、双板通信）
+  → Topic → robot_task：判断整车模式，算出各子系统命令
+  → *_cmd_topic → motor_task 里的各子系统：只执行命令
+  → *_feed_topic → robot_task
+```
+
+- `robot_task` 是整车模式的唯一决策者；子系统读 `*_cmd_topic`，不直接读遥控拨杆做模式判断。
+- `motor_task` 独占所有电机：1 kHz 里先跑各子系统的 `Tick`，再统一 `FlushAll`。其他任务不碰电机实例。
+- 每个 Topic 只有一个发布者，发布者写在 `robot_topics.hpp` 的注释里。
+
+### 并发与内存约束
+
+- `Topic<T>`：SeqLock，最新值语义，单生产者多消费者。`T` 必须 trivially copyable。`Subscribe()` 只在调度器启动前调用，并检查返回值（订阅数满时返回 `nullptr`）。`Read()` 返回 false 表示没有新数据，调用方保留上一帧。
+- ISR 里只做单次 32 位写或 `Topic::Publish`，不做长计算、不阻塞。`DaemonInstance::Reload()` 可在 ISR 调用。
+- SAL 实例在构造时注册 ISR 回调，回调可能在 `new` 返回前就触发：回调里先判断持有的指针是否已赋值（见 `DjiDriver` 构造函数）。
+- FreeRTOS 堆放在 CCMRAM（`Core/sal/freertos_heap.cc`），DMA 访问不到。`TaskManager` 用 `xTaskCreate` 动态创建任务，任务栈也在这个堆里，所以交给 DMA 的缓冲区既不能用 `pvPortMalloc` 分配，也不能是任务函数里的局部数组；用普通 RAM 里的静态数组或全局变量。
+- C++ 的 `new` 没有重载，走 newlib 堆（普通 RAM）。newlib 的 malloc 没有接 FreeRTOS 的锁（未定义 `__malloc_lock`，`configUSE_NEWLIB_REENTRANT` 未开），`new` 只在初始化阶段调用，周期任务里不分配内存。
+- 周期任务用 `TaskManager`（`vTaskDelayUntil` 定频）；`dt` 由调用方用 DWT 测出后传入算法，算法内部不读时钟。
+- 控制和姿态解算依赖 IEEE 浮点语义，禁止 `-Ofast` / `-ffast-math`。
+
 ## 构建
 
 ```bash
-cmake -B build -G Ninja
+# 固件。板型通过 -D 注入；不注入时 robot_def.hpp 里的默认值生效
+cmake -B build -G Ninja -DCMAKE_C_FLAGS=-DONE_BOARD -DCMAKE_CXX_FLAGS=-DONE_BOARD
 cmake --build build        # -Wall -Werror, 零警告要求
+
+# 宿主机单测（GoogleTest，与 CI 相同）
+cmake -B build-tests -S tests
+cmake --build build-tests -j
+ctest --test-dir build-tests --output-on-failure
 ```
 
-CMake glob 自动收录 `Core/` 下所有 `.cpp/.cc/.hpp`，新增文件需重新 `cmake -B build` 配置。
+CMake glob 自动收录 `Core/` 下所有 `.cpp/.cc`，新增文件需重新 `cmake -B build` 配置。CI（`.github/workflows/ci.yml`）跑宿主机单测、三板型固件编译、内存占用检查（任一区域超过 90% 失败）、对改动文件的增量 clang-tidy。
+
+## 测试
+
+- `tests/unit/`：纯逻辑单测。`tests/flow/`：任务级数据流测试，用 `tests/support/` 下的假 HAL、假 SAL 注入 CAN/UART 帧、推进时间、断言发出的 CAN 帧。
+- 被测的 `Core/` 源文件在 `tests/CMakeLists.txt` 里显式列出，不 glob；这份清单就是“哪些代码能在宿主机编译”的约定。
+- 数据流测试按板型各建一个二进制，用例共享任务静态状态、按声明顺序执行。
+- 修 Bug 补的测试，先在没修的代码上跑出失败，修完再跑通过；做不到时说明原因。赛场间隙的紧急修复可以先修，下场后补测试。
+- 不为通过测试去改断言、放宽阈值、跳过用例。
+
+## 工作原则
+
+- **说的等于实际。** 报告完成时写明验证到哪一级：编译通过 → 宿主机单测通过 → 上板（电机不上电）→ 架空 → 落地 → 对抗。没跑过的说没跑；推算、仿真、单测结果不冒充实车结果。
+- **不掩盖症状。** 不用加大超时、放大缓冲、加延时、强转类型、赋默认值来让问题消失。兜底和默认值要能说出对应哪种真实输入或故障。错误不吞掉，不改成打日志后继续执行。
+- **改动范围。** 修 Bug 只做解决根因的最小改动；发现的其他问题列出来，不顺手改。改已有接口、物理单位、双板通信结构体、Topic 数据结构前，先查清所有使用方（两块板共用同一份结构体定义，改一边等于改两边）。
+- **先问再做。** 以下操作先说明理由并等确认：
+  - 烧录固件、写 Flash、改电调或电机参数（达妙上位机设置等）；
+  - 任何会让电机或机构动起来的操作；
+  - 改构建配置、工具链、CubeMX 生成的 `.ioc` 和 `Src/`、`Inc/` 下的生成代码；
+  - 删除或覆盖文件、新增外部依赖。
+- **标定值。** `robot_def.hpp` 里的零位、方向、预校准值是实车测出来的，注释里写了测量日期和方法。不凭推算改这些值；需要改时说明依据，并按同样格式记下测量日期和方法。
+
+## 注释与文档
+
+先让代码说话：能用命名、类型、`enum class`、具名常量、`static_assert` 表达的，不靠注释。注释只写代码里看不出来的东西，删掉之后读者会少知道什么，才留下。
+
+**写：**
+
+- **接口注释**（类、函数、配置结构体）：参数和返回值的单位与范围、出错时的行为、前置条件、副作用（改了哪些全局状态或外设）、能否在 ISR 调用。
+- **原因注释**：为什么这样做，例如为什么这里清零、为什么用 `vTaskDelayUntil`、为什么跳过这一帧。
+- **领域知识**：协议字段、电机手册参数、公式推导，写出处（手册名、章节、页码）。
+- **常量来源**：写值从哪来，实测值写日期和测法，换算值写换算过程（参考 `robot_def.hpp` 里 PID 初值的写法）。
+- **联动修改点**：改这里时别处必须一起改，写明位置（例如达妙上位机里的 PMAX/VMAX/TMAX 要和 `YAW_DM_*` 常量一致）。
+- **跨模块流程**：只在入口处写一份总说明，其他参与的文件写本环职责并指向入口，不重复抄。
+
+**不写：**
+
+- 复述代码的注释。
+- 改动历史（“原来是 X，改成了 Y”）：写进提交信息。
+- 注释掉的旧代码：git 里有。
+- 横幅分隔线：函数和类的代码里不加。`robot_def.hpp`、`robot_topics.hpp` 这类按类别罗列常量和定义的头文件，可以沿用现有的 `// ==== 底盘 ====` 分段标题，方便查找。
+- 只写 `TODO` 两个字的待办：`TODO` 后面写清楚待做什么、什么条件下做，例如 `// TODO: 实测标定`、`// TODO: 换 IMU 反馈后重新整定`。
+
+改代码时同步更新或删掉受影响的注释和模块文档（`Core/**/README.md`、`*.md`）；文档里的文件清单、接口说明要和代码一致。
 
 ## 命名规范
 
@@ -67,4 +176,6 @@ float class_ = 0;         // class 是关键字
 
 示例: `✨ feat(imu): 移植 BMI088 驱动模块`
 
-不添加 `Co-Authored-By` 或 AI 工具标识。
+- 不添加 `Co-Authored-By` 或 AI 工具标识。
+- 不强制推送（`--force`、`--force-with-lease` 都不用）。已推送的分支只往后加提交，同步用 `git merge`。
+- push、开 PR 前先确认。
