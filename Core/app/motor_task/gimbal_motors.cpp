@@ -125,6 +125,6 @@ void GimbalMotors::Tick(float dt) {
     feed.yaw_total        = yaw_total;
     feed.yaw_single_round = yaw_single;
     feed.pitch            = ins_cache_.euler[1];
-    feed.yaw_online       = yaw_ready;
+    feed.yaw_online       = yaw_on;  // 在线且闭环中; 卸力时底盘不得跟随
     gimbal_feed_topic.Publish(feed);
 }

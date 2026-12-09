@@ -75,13 +75,14 @@ struct ShootCmdData {
 struct ChassisFeedData {
     uint8_t     rest_heat    = 0;
     BulletSpeed bullet_speed = BulletSpeed::SMALL_15;
+    float       wz           = 0;  // 当前下发的底盘旋转指令 (rad/s, 逆时针正), 供云台前馈补偿
 };
 
 struct GimbalFeedData {
     float yaw_total        = 0;      // 大 Yaw 电机多圈角度 (deg), yaw 目标所在坐标系
     float yaw_single_round = 0;
     float pitch            = 0;
-    bool  yaw_online       = false;  // 大 Yaw 有有效反馈; false 时 robot_task 目标跟随反馈
+    bool  yaw_online       = false;  // 大 Yaw 在线且闭环中; false 时 robot_task 目标跟随反馈, 底盘不跟随
 };
 
 struct ShootFeedData {

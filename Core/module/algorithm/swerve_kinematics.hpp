@@ -54,13 +54,15 @@ std::array<WheelTarget, N> Inverse(float vx, float vy, float wz,
 }
 
 /// 等比限幅: 任一轮超过 max_speed 时所有轮按同一比例缩小, 保持合速度方向
+/// @return 缩放比例 k (0, 1], 机体实际速度 = 指令 × k
 template <std::size_t N>
-void Desaturate(std::array<WheelTarget, N>& wheels, float max_speed) {
+float Desaturate(std::array<WheelTarget, N>& wheels, float max_speed) {
     float peak = 0.0f;
     for (const auto& w : wheels) peak = std::fmax(peak, w.speed);
-    if (peak <= max_speed) return;
+    if (peak <= max_speed) return 1.0f;
     const float k = max_speed / peak;
     for (auto& w : wheels) w.speed *= k;
+    return k;
 }
 
 /// 舵向优化: 走劣弧; 误差超过 90° 时舵向少转 180° 并反转驱动;

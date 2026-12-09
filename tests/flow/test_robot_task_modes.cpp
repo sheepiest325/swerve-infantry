@@ -4,6 +4,7 @@
 #include "robot_task.hpp"
 #include "robot_topics.hpp"
 #include "math.hpp"
+#include "robot_def.hpp"
 
 #include "remote_task.hpp"
 #include "vision_task.hpp"
@@ -139,9 +140,9 @@ TEST(RobotTaskModes, StickIntegratesTargetWhenNoVision) {
     g_vision_online = false;
     float yaw_before = Gimbal().yaw;
     auto rc = MakeRc(SwitchPos::MID);
-    rc.ch_r_x = 660;  // 满杆: +800 deg/s × 5 ms = +4°/步
+    rc.ch_r_x = 660;  // 满杆右推: 俯视顺时针 200 deg/s × 5 ms = 1°/步
     PublishRcAndStep(rc);
-    EXPECT_NEAR(Gimbal().yaw, yaw_before + 4.0f, 1e-3f);
+    EXPECT_NEAR(Gimbal().yaw, yaw_before - YAW_ENCODER_DIR * 1.0f, 1e-3f);
     EXPECT_EQ(g_last_aim, vision::AimMode::OFF);
 }
 
@@ -159,7 +160,25 @@ TEST(RobotTaskModes, YawOfflineTargetTracksFeed) {
     feed.yaw_online = true;
     gimbal_feed_topic.Publish(feed);
     PublishRcAndStep(rc);
-    EXPECT_NEAR(Gimbal().yaw, 127.0f, 1e-3f);
+    EXPECT_NEAR(Gimbal().yaw, 123.0f - YAW_ENCODER_DIR * 1.0f, 1e-3f);
+}
+
+TEST(RobotTaskModes, ChassisGyroCompensationHoldsGimbalHeading) {
+    // 底盘陀螺仪测得逆时针 2 rad/s: 云台目标每步反向扣 2×57.3×0.005 ≈ 0.573°
+    InsData ins{};
+    ins.gyro[2] = CHASSIS_GYRO_Z_DIR * 2.0f;
+    ins_topic.Publish(ins);
+    const float before = Gimbal().yaw;
+    PublishRcAndStep(MakeRc(SwitchPos::UP));
+    EXPECT_NEAR(Gimbal().yaw,
+                before - YAW_ENCODER_DIR * 2.0f * math::RAD_2_DEGREE * 0.005f, 1e-3f);
+    EXPECT_EQ(Chassis().mode, ChassisMode::FOLLOW_GIMBAL_YAW);
+    ins.gyro[2] = 0.0f;
+    ins_topic.Publish(ins);
+
+    // 左拨杆上 = 小陀螺, 优先于跟随
+    PublishRcAndStep(MakeRc(SwitchPos::UP, SwitchPos::UP));
+    EXPECT_EQ(Chassis().mode, ChassisMode::ROTATE);
 }
 
 TEST(RobotTaskModes, DialControlsLoader) {

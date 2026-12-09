@@ -125,6 +125,8 @@ rmec_add_flow_test(test_robot_task_modes
     flow/test_robot_task_modes.cpp
     ${RMEC_CORE}/app/robot_task/robot_task.cpp
 )
+# 单板: 底盘陀螺仪补偿大 Yaw 目标 (#if ONE_BOARD 分支)
+target_compile_definitions(test_robot_task_modes PRIVATE ONE_BOARD)
 rmec_add_flow_test(test_shoot_loader
     flow/test_shoot_loader.cpp
     ${RMEC_CORE}/app/motor_task/shoot_motors.cpp

@@ -171,13 +171,113 @@ TEST(TopicWiring, RcForwardDrivesAllDriveWheels) {
         EXPECT_EQ(LastOutput(&CHASSIS_CAN_HANDLE, 0x200, off), lf) << "wheel offset " << int(off);
 }
 
-TEST(TopicWiring, RcRotationDrivesAllSteers) {
+TEST(TopicWiring, RcLateralDrivesAllSteers) {
+    InjectSteersAtZero();
+    test::ResetFakeRecords();
+    remote_topic.Publish(MakeRc(660, 0, 0));
+    StepMotorTask();
+    // 横移: 各轮目标 ±90°, 舵向 GM6020 电流组 CAN2 0x1FE, id1-4 偏移 0/2/4/6
+    for (uint8_t off : {0, 2, 4, 6})
+        EXPECT_NE(LastOutput(&STEER_CAN_HANDLE, 0x1FE, off), 0) << "steer offset " << int(off);
+}
+
+TEST(TopicWiring, RcRightStickDoesNotRotateChassis) {
+    // 右摇杆左右给大 Yaw: 底盘不旋转, 驱动轮零输出
+    InjectSteersAtZero();
     test::ResetFakeRecords();
     remote_topic.Publish(MakeRc(0, 0, 660));
     StepMotorTask();
-    // 原地旋转: 各轮目标 ±45°/±135°, 舵向 GM6020 电流组 CAN2 0x1FE, id1-4 偏移 0/2/4/6
     for (uint8_t off : {0, 2, 4, 6})
-        EXPECT_NE(LastOutput(&STEER_CAN_HANDLE, 0x1FE, off), 0) << "steer offset " << int(off);
+        EXPECT_EQ(LastOutput(&CHASSIS_CAN_HANDLE, 0x200, off), 0) << "wheel offset " << int(off);
+}
+
+// 让大 Yaw 进入闭环 (在线满保持期 + GYRO 命令), 编码器停在车头逆时针 rel_deg 处
+void HoldYawAt(float rel_deg) {
+    GimbalCmdData cmd{};
+    cmd.mode = GimbalMode::GYRO_MODE;
+    cmd.yaw  = YAW_ZERO_DEG + YAW_ENCODER_DIR * rel_deg;
+    gimbal_cmd_topic.Publish(cmd);
+    for (int i = 0; i < 30; ++i) {
+        InjectYawFeedback(cmd.yaw);
+        StepMotorTask();
+    }
+}
+
+TEST(TopicWiring, FollowRotatesChassisTowardGimbal) {
+    auto* cf_reader = chassis_feed_topic.Subscribe();
+    InjectSteersAtZero();
+    HoldYawAt(30.0f);  // 云台在车头逆时针 30°
+
+    remote::Dt7Data rc = MakeRc(0, 0, 0);
+    rc.sw_r = remote::SwitchPos::UP;  // 跟随
+    remote_topic.Publish(rc);
+    InjectYawFeedback(YAW_ZERO_DEG + YAW_ENCODER_DIR * 30.0f);
+    StepMotorTask();
+    ChassisFeedData cf{};
+    ASSERT_TRUE(cf_reader->Read(cf));
+    EXPECT_GT(cf.wz, 0.0f);  // 底盘逆时针转去对齐
+    EXPECT_LE(cf.wz, CHASSIS_FOLLOW_MAX_WZ);
+
+    rc.sw_r = remote::SwitchPos::MID;  // 不跟随: wz 斜坡回零
+    remote_topic.Publish(rc);
+    for (int i = 0; i < 10; ++i) {
+        InjectYawFeedback(YAW_ZERO_DEG + YAW_ENCODER_DIR * 30.0f);
+        StepMotorTask();
+    }
+    ASSERT_TRUE(cf_reader->Read(cf));
+    EXPECT_EQ(cf.wz, 0.0f);
+}
+
+TEST(TopicWiring, SpinRampsToFixedWzAndBack) {
+    auto* cf_reader = chassis_feed_topic.Subscribe();
+    HoldYawAt(0.0f);
+    remote::Dt7Data rc = MakeRc(0, 0, 0);
+    rc.sw_l = remote::SwitchPos::UP;  // 小陀螺
+    remote_topic.Publish(rc);
+
+    // 斜坡: 第一拍只走一个加速度步长
+    InjectYawFeedback(YAW_ZERO_DEG);
+    StepMotorTask();
+    ChassisFeedData cf{};
+    ASSERT_TRUE(cf_reader->Read(cf));
+    EXPECT_GT(cf.wz, 0.0f);
+    EXPECT_LT(cf.wz, 0.1f);
+
+    // 0.6 s 后到达固定转速 (3 rad/s / 8 rad/s² ≈ 0.375 s)
+    for (int i = 0; i < 600; ++i) {
+        InjectYawFeedback(YAW_ZERO_DEG);
+        StepMotorTask();
+    }
+    ASSERT_TRUE(cf_reader->Read(cf));
+    EXPECT_NEAR(cf.wz, CHASSIS_SPIN_WZ, 1e-3f);
+
+    // 关小陀螺: 斜坡减速回零
+    rc.sw_l = remote::SwitchPos::MID;
+    remote_topic.Publish(rc);
+    for (int i = 0; i < 600; ++i) {
+        InjectYawFeedback(YAW_ZERO_DEG);
+        StepMotorTask();
+    }
+    ASSERT_TRUE(cf_reader->Read(cf));
+    EXPECT_EQ(cf.wz, 0.0f);
+}
+
+TEST(TopicWiring, FollowNeedsYawClosedLoop) {
+    // 大 Yaw 卸力 (ZERO_FORCE) 时上位也不跟随, 防止拖着软云台原地打转
+    auto* cf_reader = chassis_feed_topic.Subscribe();
+    GimbalCmdData cmd{};
+    cmd.mode = GimbalMode::ZERO_FORCE;
+    gimbal_cmd_topic.Publish(cmd);
+    remote::Dt7Data rc = MakeRc(0, 0, 0);
+    rc.sw_r = remote::SwitchPos::UP;
+    remote_topic.Publish(rc);
+    for (int i = 0; i < 2; ++i) {
+        InjectYawFeedback(YAW_ZERO_DEG + YAW_ENCODER_DIR * 30.0f);
+        StepMotorTask();
+    }
+    ChassisFeedData cf{};
+    ASSERT_TRUE(cf_reader->Read(cf));
+    EXPECT_EQ(cf.wz, 0.0f);
 }
 
 TEST(TopicWiring, RcSwitchDownZerosChassis) {

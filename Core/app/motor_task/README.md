@@ -52,7 +52,11 @@
 - Pitch GM6020 (CAN1), 角度→速度串级, 通过 `TopicReader<InsData>` 用 IMU 覆盖反馈
 - 通过 `TopicReader<GimbalCmdData>` 接收云台命令
 - 发布 `GimbalFeedData` 到 `gimbal_feed_topic` (`yaw_total` 为大 Yaw 电机多圈角度)
-- ONE_BOARD 下 robot_task 用侧面拨轮控制 yaw (右摇杆左右已给底盘 wz)
+- 右摇杆左右控制大 Yaw; 右拨杆中 = 不跟随 (wz = 0), 上 = 底盘跟随
+  (夹角 = 大 Yaw 编码器 − YAW_ZERO_DEG, wz = CHASSIS_FOLLOW_* PID; 平移换到云台系;
+  ONE_BOARD 下 robot_task 用 C 板 (装在底盘) 陀螺仪 z 轴扣除底盘实际转角, 云台保持世界朝向)
+- 左拨杆上 = 小陀螺 (优先于跟随): wz = CHASSIS_SPIN_WZ, 平移在云台系;
+  wz 全模式按 CHASSIS_WZ_ACCEL 斜坡; chassis_feed.wz 为等比限幅后的实际指令 (调试观测)
 
 ### ShootMotors
 

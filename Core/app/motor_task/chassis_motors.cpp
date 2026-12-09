@@ -41,7 +41,16 @@ float StickToUnit(int16_t ch) {
 // ---- Init ----
 
 void ChassisMotors::Init() {
-    rc_reader_ = remote_topic.Subscribe();
+    rc_reader_          = remote_topic.Subscribe();
+    gimbal_feed_reader_ = gimbal_feed_topic.Subscribe();
+
+    follow_pid_.Init({
+        .kp        = CHASSIS_FOLLOW_KP,
+        .ki        = CHASSIS_FOLLOW_KI,
+        .kd        = CHASSIS_FOLLOW_KD,
+        .max_out   = CHASSIS_FOLLOW_MAX_WZ,
+        .dead_band = CHASSIS_FOLLOW_DEADBAND,
+    });
 
     // M3508 驱动电机: 速度环
     CascadePidConfig drive_cfg{};
@@ -95,18 +104,39 @@ void ChassisMotors::Init() {
     }
 }
 
+// ---- 反馈 (chassis_feed_topic 的唯一写者) ----
+
+void ChassisMotors::PublishFeed() {
+    ChassisFeedData feed{};
+    feed.wz = wz_;
+    chassis_feed_topic.Publish(feed);
+}
+
 // ---- Tick ----
 
 void ChassisMotors::Tick(float dt) {
     rc_reader_->Read(rc_cache_);
+    gimbal_feed_reader_->Read(gimbal_feed_);
 
     // 遥控器掉线时 topic 保留最后一帧, 必须按在线状态失能; 右拨杆下位 = ZERO_FORCE
     const bool enabled = RemoteIsOnline() &&
                          (rc_cache_.sw_r == remote::SwitchPos::MID ||
                           rc_cache_.sw_r == remote::SwitchPos::UP);
 
+    // 云台相对车头夹角 (逆时针正, ±180)
+    gimbal_rel_deg_ = swerve::NormalizeDeg(
+        YAW_ENCODER_DIR * (gimbal_feed_.yaw_total - YAW_ZERO_DEG));
+
+    // 小陀螺: 左拨杆上位; 跟随: 右拨杆上位. 两者都要大 Yaw 闭环 (云台系才有意义)
+    const bool gimbal_ok = enabled && gimbal_feed_.yaw_online;
+    const bool spin   = gimbal_ok && rc_cache_.sw_l == remote::SwitchPos::UP;
+    const bool follow = gimbal_ok && !spin && rc_cache_.sw_r == remote::SwitchPos::UP;
+    if (follow && !last_follow_) follow_pid_.Reset();
+    last_follow_ = follow;
+
     if (!enabled) {
-        vx_ = vy_ = wz_ = 0;
+        vx_ = vy_ = wz_ = wz_cmd_ = 0;
+        PublishFeed();
         for (auto& m : modules_) {
             m.drive->Disable();
             m.steer->Disable();
@@ -116,16 +146,37 @@ void ChassisMotors::Tick(float dt) {
         return;
     }
 
-    // DT7 通道: 上/右为正; 底盘系 y 左正、wz 逆时针正, 故横向两路取反
-    vx_ =  StickToUnit(rc_cache_.ch_l_y) * CHASSIS_RC_MAX_V;
-    vy_ = -StickToUnit(rc_cache_.ch_l_x) * CHASSIS_RC_MAX_V;
-    wz_ = -StickToUnit(rc_cache_.ch_r_x) * CHASSIS_RC_MAX_WZ;
+    // DT7 通道: 上/右为正; y 左正, 故横向取反
+    const float sx =  StickToUnit(rc_cache_.ch_l_y) * CHASSIS_RC_MAX_V;
+    const float sy = -StickToUnit(rc_cache_.ch_l_x) * CHASSIS_RC_MAX_V;
+
+    float wz_target = 0.0f;
+    if (spin || follow) {
+        // 摇杆在云台系: 旋转夹角 θ 映射到底盘系, 往前推 = 往云台朝向走
+        const float th = gimbal_rel_deg_ * math::DEGREE_2_RAD;
+        const float c = std::cos(th), s = std::sin(th);
+        vx_ = c * sx - s * sy;
+        vy_ = s * sx + c * sy;
+        // 小陀螺: 固定转速; 跟随: 云台在车头逆时针侧 (θ>0) → 底盘逆时针转去对齐
+        wz_target = spin ? CHASSIS_SPIN_WZ
+                         : follow_pid_.Calculate(-gimbal_rel_deg_, 0.0f, dt);
+    } else {
+        // 不跟随: 车头系平移, 不旋转 (右摇杆左右给大 Yaw)
+        vx_ = sx;
+        vy_ = sy;
+    }
+    // wz 斜坡: 进出小陀螺不突变, 底盘实际转速与前馈指令更一致
+    const float step = CHASSIS_WZ_ACCEL * dt;
+    wz_cmd_ += math::Clamp(wz_target - wz_cmd_, -step, step);
 
     std::array<swerve::WheelPos, kModuleCount> pos{};
     for (std::size_t i = 0; i < kModuleCount; ++i) pos[i] = modules_[i].pos;
 
-    auto targets = swerve::Inverse(vx_, vy_, wz_, pos);
-    swerve::Desaturate(targets, CHASSIS_MAX_WHEEL_SPEED);
+    auto targets = swerve::Inverse(vx_, vy_, wz_cmd_, pos);
+    const float k = swerve::Desaturate(targets, CHASSIS_MAX_WHEEL_SPEED);
+    // 发布等比限幅后的实际 wz, 云台前馈按此扣除底盘转角
+    wz_ = wz_cmd_ * k;
+    PublishFeed();
 
     for (std::size_t i = 0; i < kModuleCount; ++i) {
         SwerveModule& m = modules_[i];

@@ -94,7 +94,7 @@ inline constexpr float REDUCTION_RATIO_WHEEL   = 19.0f;
 
 // 遥控器满杆对应的机体速度 (架空调试用, 偏保守)
 inline constexpr float CHASSIS_RC_MAX_V        = 1.5f;    // m/s
-inline constexpr float CHASSIS_RC_MAX_WZ       = 4.0f;    // rad/s, 逆时针为正
+inline constexpr float CHASSIS_RC_MAX_WZ       = 4.0f;    // rad/s, 逆时针为正 (当前未使用: 右摇杆给了大 Yaw)
 inline constexpr int16_t CHASSIS_RC_DEADBAND   = 10;      // 摇杆死区 (通道值)
 
 // 单轮线速度上限, 超过时四轮等比缩小 (M3508 19:1 + 60 mm 轮空载约 3 m/s)
@@ -199,6 +199,31 @@ inline constexpr float YAW_SPEED_KI              = 0.005236f;
 inline constexpr float YAW_SPEED_KD              = 0.0f;
 inline constexpr float YAW_SPEED_MAX_OUT         = 4.0f;     // N·m
 inline constexpr float YAW_SPEED_INTEGRAL_LIMIT  = 0.5f;     // N·m
+
+// 大 Yaw 机械零位: 云台正对车头时的电机角 total_angle (deg), 4310 双编码器上电绝对
+// 2026-12-09 调试器实测 (重标)
+inline constexpr float YAW_ZERO_DEG              = 157.62f;
+// 大 Yaw 编码器增大方向: +1 = 俯视逆时针, -1 = 俯视顺时针
+// 2026-12-09 实测: 手动逆时针转 ~90°, total_angle -109.8 → -199.6, 故 -1
+inline constexpr float YAW_ENCODER_DIR           = -1.0f;
+
+// ======================== 底盘跟随 (右拨杆上位) ========================
+// 云台相对车头夹角 (deg, 逆时针正) → 底盘 wz (rad/s, 逆时针正)
+// 云台目标用底盘陀螺仪 (ONE_BOARD 的 C 板装在底盘上) 扣除底盘实际转角 (robot_task)
+inline constexpr float CHASSIS_FOLLOW_KP         = 0.05f;    // rad/s / deg  TODO: 实测整定
+inline constexpr float CHASSIS_FOLLOW_KI         = 0.0f;
+inline constexpr float CHASSIS_FOLLOW_KD         = 0.0f;
+inline constexpr float CHASSIS_FOLLOW_MAX_WZ     = 3.0f;     // rad/s
+inline constexpr float CHASSIS_FOLLOW_DEADBAND   = 1.0f;     // deg
+
+// C 板陀螺仪 z 轴方向: 底盘俯视逆时针转时 gyro[2] (rad/s) 的符号
+// 2026-12-09 实测: 小陀螺 wz=+3 时 gyro[2]≈-3.65, 故 -1
+inline constexpr float CHASSIS_GYRO_Z_DIR        = -1.0f;
+
+// ======================== 小陀螺 (左拨杆上位) ========================
+inline constexpr float CHASSIS_SPIN_WZ           = 3.0f;     // rad/s, 逆时针
+// wz 斜坡 (所有模式): 0 → 3 rad/s 约 0.4 s
+inline constexpr float CHASSIS_WZ_ACCEL          = 8.0f;     // rad/s²
 
 // Pitch GM6020 — 角度环 (外环, 输出: deg/s 速度参考, 不受电压换算影响)
 inline constexpr float PITCH_ANGLE_KP            = 6.0f;

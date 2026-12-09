@@ -25,10 +25,12 @@ struct SwerveModule {
     float drive_scale = 0;         // 方向 × cos³
 };
 
-/// 四舵轮底盘, 遥控器直驱 (架空调试)
+/// 四舵轮底盘, 遥控器直驱
 ///
-/// 左摇杆: 上下 → vx (前正), 左右 → vy (左正); 右摇杆左右 → wz (逆时针正)
-/// 右拨杆中位/上位使能, 下位失能 (ZERO_FORCE)
+/// 左摇杆: 上下 → vx (前正), 左右 → vy (左正); 右摇杆左右给大 Yaw
+/// 右拨杆: 下 = 失能; 中 = 不跟随 (车头系平移, wz = 0);
+///         上 = 跟随 (云台系平移, wz 由云台夹角闭环; 大 Yaw 离线时退化为中位)
+/// 左拨杆上 = 小陀螺 (优先于跟随, 云台系平移, wz = CHASSIS_SPIN_WZ)
 class ChassisMotors {
 public:
     void Init();
@@ -39,14 +41,24 @@ public:
 private:
     using M = Motor<DjiDriver, CascadePid>;
 
+    void PublishFeed();
+
     // 顺序: LF, RF, LB, RB
     std::array<SwerveModule, kModuleCount> modules_{};
 
     TopicReader<remote::Dt7Data>* rc_reader_ = nullptr;
     remote::Dt7Data rc_cache_{};
+    TopicReader<GimbalFeedData>* gimbal_feed_reader_ = nullptr;
+    GimbalFeedData gimbal_feed_{};
+
+    // 底盘跟随: 云台夹角 → wz
+    PidController follow_pid_{};
+    bool last_follow_ = false;
 
     // 当前机体速度指令 (调试观测)
     float vx_ = 0;   // m/s
     float vy_ = 0;   // m/s
-    float wz_ = 0;   // rad/s
+    float wz_ = 0;      // rad/s, 等比限幅后实际下发 (发布给云台前馈)
+    float wz_cmd_ = 0;  // rad/s, 斜坡后的 wz 指令
+    float gimbal_rel_deg_ = 0;  // 云台相对车头夹角 (deg, 逆时针正)
 };
