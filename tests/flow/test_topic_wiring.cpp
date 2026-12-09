@@ -3,16 +3,25 @@
 #include "TaskManager.hpp"
 #include "can.h"
 #include "motor_task.hpp"
+#include "robot_def.hpp"
 #include "robot_topics.hpp"
+#include "mit_codec.hpp"
 #include "sal_dwt.h"
 #include "fake_sal_test_api.hpp"
 
 #include <cstdint>
 
+// ONE_BOARD 构建 (CMake 注入): motor_task 跑底盘 (遥控器直读) + 云台 (大 Yaw DM4310 + Pitch)
+#if !defined(ONE_BOARD)
+#error "test_topic_wiring must be built with -DONE_BOARD"
+#endif
+
+bool RemoteIsOnline() { return true; }
+
 namespace {
 
-// 断言意图 (设计 6.2): 每个 cmd topic 发布后步进消费任务, fake CAN 必须收到
-// 非零输出 —— 注释掉 robot_task/motor_task 里的任一发布/消费即变红 (拦截断头链路)
+// 断言意图 (设计 6.2): 每路输入发布后步进消费任务, fake CAN 必须收到
+// 非零输出 —— 注释掉 motor_task 里的任一发布/消费即变红 (拦截断头链路)
 
 // flow 测试约束: 单二进制单次 init, 用例按声明顺序执行
 
@@ -29,31 +38,102 @@ int16_t LastOutput(CAN_HandleTypeDef* handle, uint32_t std_id, uint8_t byte_offs
     return 0;
 }
 
+// 最近一帧大 Yaw MIT 控制帧中的力矩 (N·m); 跳过同 ID 的使能/清错帧 (前 7 字节 0xFF)
+float LastYawTorque() {
+    for (auto it = test::SentCanFrames().rbegin();
+         it != test::SentCanFrames().rend(); ++it) {
+        if (it->handle != &YAW_CAN_HANDLE || it->std_id != YAW_DM_TX_ID) continue;
+        if (it->data[0] == 0xFF && it->data[1] == 0xFF && it->data[6] == 0xFF) continue;
+        const uint16_t t = static_cast<uint16_t>(((it->data[6] & 0x0F) << 8) | it->data[7]);
+        return mit_codec::UintToFloat(t, -YAW_DM_T_MAX, YAW_DM_T_MAX, 12);
+    }
+    ADD_FAILURE() << "no yaw MIT frame";
+    return 0;
+}
+
+// 12 bit 量化: 零力矩解码后约为 ±T_MAX/4095
+constexpr float TORQUE_LSB = 2.0f * YAW_DM_T_MAX / 4095.0f;
+
 void StepMotorTask() {
     test::AdvanceTimeMs(1);  // motor_dwt.DwtGetDeltaT() → 1 ms
     test::StepTask("motor");
 }
 
+remote::Dt7Data MakeRc(int16_t ch_l_x, int16_t ch_l_y, int16_t ch_r_x) {
+    remote::Dt7Data rc{};
+    rc.sw_r   = remote::SwitchPos::MID;
+    rc.sw_l   = remote::SwitchPos::MID;
+    rc.ch_l_x = ch_l_x;
+    rc.ch_l_y = ch_l_y;
+    rc.ch_r_x = ch_r_x;
+    return rc;
+}
+
 TEST(TopicWiring, MotorTaskRegistersAndInits) {
     DwtInstance::DwtInit(168);
-    MotorTaskStart();  // ONE_BOARD: chassis + gimbal + shoot 全部创建
+    MotorTaskStart();
     bool has_motor = false;
     for (auto& t : test::TaskRegistry()) has_motor |= (t.name == "motor");
     ASSERT_TRUE(has_motor);
     test::RunTaskInit("motor");
 }
 
-TEST(TopicWiring, GimbalCmdDrivesCan1VoltageGroup) {
-    test::ResetFakeRecords();
+// 注入大 Yaw DM 反馈 (MIT 帧格式, 按 YAW_DM_P/V/T_MAX 量程): 角度 deg, 速度/力矩 0
+void InjectYawFeedback(float deg) {
+    const uint16_t p = mit_codec::FloatToUint(deg * 0.01745329252f, -YAW_DM_P_MAX, YAW_DM_P_MAX, 16);
+    const uint16_t v = mit_codec::FloatToUint(0.0f, -YAW_DM_V_MAX, YAW_DM_V_MAX, 12);
+    const uint16_t t = mit_codec::FloatToUint(0.0f, -YAW_DM_T_MAX, YAW_DM_T_MAX, 12);
+    const uint8_t frame[8] = {
+        static_cast<uint8_t>(YAW_DM_CAN_ID & 0x0F),
+        static_cast<uint8_t>(p >> 8), static_cast<uint8_t>(p & 0xFF),
+        static_cast<uint8_t>(v >> 4),
+        static_cast<uint8_t>(((v & 0x0F) << 4) | (t >> 8)),
+        static_cast<uint8_t>(t & 0xFF), 0, 0};
+    test::InjectCanRx(&YAW_CAN_HANDLE, YAW_DM_MST_ID, frame);
+}
+
+GimbalCmdData MakeGyroCmd(float yaw, float pitch) {
     GimbalCmdData cmd{};
     cmd.mode  = GimbalMode::GYRO_MODE;
-    cmd.yaw   = 10.0f;   // IMU 反馈为零 → 角度误差 → 非零电压
-    cmd.pitch = 5.0f;
-    gimbal_cmd_topic.Publish(cmd);
+    cmd.yaw   = yaw;
+    cmd.pitch = pitch;
+    return cmd;
+}
+
+TEST(TopicWiring, YawOfflineStaysZeroTorque) {
+    // 首帧反馈前 total_angle 无效: 即使 GYRO 命令也不得出力, feed 报离线
+    auto* feed_reader = gimbal_feed_topic.Subscribe();
+    test::ResetFakeRecords();
+    gimbal_cmd_topic.Publish(MakeGyroCmd(10.0f, 0.0f));
     StepMotorTask();
-    // GM6020 电压组: CAN1 0x1FF, yaw id1 → 偏移 0, pitch id2 → 偏移 2
-    EXPECT_NE(LastOutput(&hcan1, 0x1FF, 0), 0);
-    EXPECT_NE(LastOutput(&hcan1, 0x1FF, 2), 0);
+    EXPECT_NEAR(LastYawTorque(), 0.0f, TORQUE_LSB);
+    GimbalFeedData feed{};
+    ASSERT_TRUE(feed_reader->Read(feed));
+    EXPECT_FALSE(feed.yaw_online);
+}
+
+TEST(TopicWiring, YawOnlineHoldThenDrives) {
+    auto* feed_reader = gimbal_feed_topic.Subscribe();
+    gimbal_cmd_topic.Publish(MakeGyroCmd(10.0f, 5.0f));  // 反馈 0° → 正误差
+    // 刚上线的保持期内仍零力矩
+    InjectYawFeedback(0.0f);
+    test::ResetFakeRecords();
+    StepMotorTask();
+    EXPECT_NEAR(LastYawTorque(), 0.0f, TORQUE_LSB);
+    // 连续在线超过保持期后上力
+    for (int i = 0; i < 30; ++i) {
+        InjectYawFeedback(0.0f);
+        StepMotorTask();
+    }
+    GimbalFeedData feed{};
+    ASSERT_TRUE(feed_reader->Read(feed));
+    EXPECT_TRUE(feed.yaw_online);
+    test::ResetFakeRecords();
+    InjectYawFeedback(0.0f);
+    StepMotorTask();
+    EXPECT_GT(LastYawTorque(), TORQUE_LSB);
+    // Pitch GM6020 电压组: CAN1 0x1FF, id2 → 偏移 2
+    EXPECT_NE(LastOutput(&PITCH_CAN_HANDLE, 0x1FF, 2), 0);
 }
 
 TEST(TopicWiring, GimbalZeroForceSendsZero) {
@@ -62,34 +142,54 @@ TEST(TopicWiring, GimbalZeroForceSendsZero) {
     cmd.mode = GimbalMode::ZERO_FORCE;
     gimbal_cmd_topic.Publish(cmd);
     StepMotorTask();
-    EXPECT_EQ(LastOutput(&hcan1, 0x1FF, 0), 0);
-    EXPECT_EQ(LastOutput(&hcan1, 0x1FF, 2), 0);
+    EXPECT_NEAR(LastYawTorque(), 0.0f, TORQUE_LSB);
+    EXPECT_EQ(LastOutput(&PITCH_CAN_HANDLE, 0x1FF, 2), 0);
 }
 
-TEST(TopicWiring, ChassisCmdDrivesCan2LowGroup) {
+// 注入舵向 GM6020 反馈 (rx 0x204+id): 编码器停在该轮零位 → heading 0° (朝正前)
+void InjectSteersAtZero() {
+    const uint16_t offs[4] = {STEER_LF_OFFSET_ECD, STEER_RF_OFFSET_ECD,
+                              STEER_LB_OFFSET_ECD, STEER_RB_OFFSET_ECD};
+    const uint8_t ids[4] = {STEER_LF_MOTOR_ID, STEER_RF_MOTOR_ID,
+                            STEER_LB_MOTOR_ID, STEER_RB_MOTOR_ID};
+    for (int i = 0; i < 4; ++i) {
+        const uint8_t frame[8] = {static_cast<uint8_t>(offs[i] >> 8),
+                                  static_cast<uint8_t>(offs[i] & 0xFF), 0, 0, 0, 0, 0, 0};
+        test::InjectCanRx(&STEER_CAN_HANDLE, 0x204u + ids[i], frame);
+    }
+}
+
+TEST(TopicWiring, RcForwardDrivesAllDriveWheels) {
+    InjectSteersAtZero();
     test::ResetFakeRecords();
-    ChassisCmdData cmd{};
-    cmd.mode = ChassisMode::NO_FOLLOW;
-    cmd.vx   = 5000.0f;  // deg/s, 四轮同向
-    chassis_cmd_topic.Publish(cmd);
+    remote_topic.Publish(MakeRc(0, 660, 0));
     StepMotorTask();
-    // 底盘 M3508 id1-4: CAN2 0x200, 偏移 0/2/4/6
+    // 驱动 M3508 id1-4: CAN1 0x200, 偏移 0/2/4/6; 舵向已对准, 四轮同向
+    const int16_t lf = LastOutput(&CHASSIS_CAN_HANDLE, 0x200, 0);
+    EXPECT_NE(lf, 0);
+    for (uint8_t off : {2, 4, 6})
+        EXPECT_EQ(LastOutput(&CHASSIS_CAN_HANDLE, 0x200, off), lf) << "wheel offset " << int(off);
+}
+
+TEST(TopicWiring, RcRotationDrivesAllSteers) {
+    test::ResetFakeRecords();
+    remote_topic.Publish(MakeRc(0, 0, 660));
+    StepMotorTask();
+    // 原地旋转: 各轮目标 ±45°/±135°, 舵向 GM6020 电流组 CAN2 0x1FE, id1-4 偏移 0/2/4/6
     for (uint8_t off : {0, 2, 4, 6})
-        EXPECT_NE(LastOutput(&hcan2, 0x200, off), 0) << "wheel offset " << int(off);
+        EXPECT_NE(LastOutput(&STEER_CAN_HANDLE, 0x1FE, off), 0) << "steer offset " << int(off);
 }
 
-TEST(TopicWiring, ShootCmdDrivesCan2HighGroup) {
+TEST(TopicWiring, RcSwitchDownZerosChassis) {
     test::ResetFakeRecords();
-    ShootCmdData cmd{};
-    cmd.friction_mode = FrictionMode::ON;
-    cmd.load_mode     = LoaderMode::BURST;
-    cmd.rest_heat     = 255;
-    shoot_cmd_topic.Publish(cmd);
+    remote::Dt7Data rc = MakeRc(0, 660, 660);
+    rc.sw_r = remote::SwitchPos::DOWN;
+    remote_topic.Publish(rc);
     StepMotorTask();
-    // 摩擦轮 id5/6 → CAN2 0x1FF 偏移 0/2 (对转), 拨弹盘 id7 → 偏移 4
-    EXPECT_GT(LastOutput(&hcan2, 0x1FF, 0), 0);
-    EXPECT_LT(LastOutput(&hcan2, 0x1FF, 2), 0);
-    EXPECT_GT(LastOutput(&hcan2, 0x1FF, 4), 0);
+    for (uint8_t off : {0, 2, 4, 6}) {
+        EXPECT_EQ(LastOutput(&CHASSIS_CAN_HANDLE, 0x200, off), 0) << "wheel offset " << int(off);
+        EXPECT_EQ(LastOutput(&STEER_CAN_HANDLE, 0x1FE, off), 0) << "steer offset " << int(off);
+    }
 }
 
 }  // namespace

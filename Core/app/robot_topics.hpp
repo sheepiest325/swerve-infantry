@@ -78,9 +78,10 @@ struct ChassisFeedData {
 };
 
 struct GimbalFeedData {
-    float yaw_total        = 0;
+    float yaw_total        = 0;      // 大 Yaw 电机多圈角度 (deg), yaw 目标所在坐标系
     float yaw_single_round = 0;
     float pitch            = 0;
+    bool  yaw_online       = false;  // 大 Yaw 有有效反馈; false 时 robot_task 目标跟随反馈
 };
 
 struct ShootFeedData {

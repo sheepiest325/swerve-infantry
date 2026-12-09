@@ -8,7 +8,7 @@
 
 | 板型 | 子系统 |
 |---|---|
-| `ONE_BOARD` | ChassisMotors + GimbalMotors + ShootMotors |
+| `ONE_BOARD` | ChassisMotors + GimbalMotors (发射与舵向 GM6020 在 CAN2 上 ID 冲突, 不运行) |
 | `GIMBAL_BOARD` | GimbalMotors + ShootMotors |
 | `CHASSIS_BOARD` | ChassisMotors |
 
@@ -31,29 +31,32 @@
 |---|---|
 | `motor_task.hpp` | `MotorTaskStart()` 声明 |
 | `motor_task.cpp` | TaskManager + 板级条件编译调度 |
-| `chassis_motors.hpp/cpp` | 底盘 4×M3508 + 麦轮分解 + 功率限制 |
-| `gimbal_motors.hpp/cpp` | 云台 2×GM6020 + 串级 PID + INS 反馈覆盖 |
-| `shoot_motors.hpp/cpp` | 发射 2×M3508 摩擦轮 + 1×M2006 拨弹盘 |
+| `chassis_motors.hpp/cpp` | 底盘 4×M3508 驱动 + 4×GM6020 舵向, 舵轮解算 |
+| `gimbal_motors.hpp/cpp` | 云台 大 Yaw DM4310 (MIT 力矩) + Pitch GM6020, 串级 PID |
+| `shoot_motors.hpp/cpp` | 发射 2×M3508 摩擦轮 + 1×DM4310 拨弹盘 |
 
 ## 子系统
 
 ### ChassisMotors
 
-- 4×M3508 (CAN2), 速度环 PID
-- 通过 `TopicReader<ChassisCmdData>` 接收底盘命令
-- 麦克纳姆轮逆运动学分解
-- `PowerLimiter` 三层功率控制 (RLS + 能量环 + 二次分配)
+- 4×M3508 驱动 (CAN1, 速度环) + 4×GM6020 舵向 (CAN2, 电流模式, 角度+速度串级)
+- 目前直接读遥控器 (架空调试): 左摇杆平移, 右摇杆左右旋转, 右拨杆下位失能
+- 舵轮解算见 `Core/module/algorithm/swerve_kinematics.hpp`: 逆解 → 四轮等比限幅 → 劣弧/反转 + cos³ 补偿; 轮速过低时锁舵
+- 首次上电前需在 `robot_def.hpp` 标定 `STEER_xx_OFFSET_ECD`、`STEER_ANGLE_DIR`、`DRIVE_xx_DIR`
 
 ### GimbalMotors
 
-- 2×GM6020 Yaw + Pitch (CAN1), 角度→速度串级 PID
+- 大 Yaw DM4310 (CAN2, MIT 纯力矩): 主控跑角度→速度串级, 反馈用电机多圈角度/速度, 输出 N·m
+  - 达妙上位机 PMAX/VMAX/TMAX 须与 `robot_def.hpp` 的 `YAW_DM_P/V/T_MAX` 一致
+  - 失能时保持 DM 使能并下发零力矩; 上力边沿清积分
+- Pitch GM6020 (CAN1), 角度→速度串级, 通过 `TopicReader<InsData>` 用 IMU 覆盖反馈
 - 通过 `TopicReader<GimbalCmdData>` 接收云台命令
-- 通过 `TopicReader<InsData>` 获取 IMU 姿态, 覆盖编码器角度反馈
-- 发布 `GimbalFeedData` 到 `gimbal_feed_topic`
+- 发布 `GimbalFeedData` 到 `gimbal_feed_topic` (`yaw_total` 为大 Yaw 电机多圈角度)
+- ONE_BOARD 下 robot_task 用侧面拨轮控制 yaw (右摇杆左右已给底盘 wz)
 
 ### ShootMotors
 
-- 2×M3508 摩擦轮 + 1×M2006 拨弹盘 (CAN2)
+- 2×M3508 摩擦轮 + 1×DM4310 拨弹盘 (CAN2, 速度模式)
 - 通过 `TopicReader<ShootCmdData>` 接收发射命令
 - 支持模式: STOP / REVERSE / SINGLE / TRIPLE / BURST
 - 根据模式自动切换 `loop_mode` (SPEED / ANGLE_SPEED)
@@ -65,11 +68,12 @@
 电机实例为 `static` 全局变量, debugger 可直接访问:
 
 ```
-chassis (ChassisMotors)          gimbal (GimbalMotors)         shoot (ShootMotors)
-├─ lf_  (Motor* , id=1)         ├─ yaw_   (Motor*, GM6020)    ├─ friction_l_ (Motor*)
-├─ rf_  (Motor* , id=2)         └─ pitch_ (Motor*, GM6020)    ├─ friction_r_ (Motor*)
-├─ lb_  (Motor* , id=3)                                       └─ loader_     (Motor*)
-└─ rb_  (Motor* , id=4)
+chassis (ChassisMotors)                gimbal (GimbalMotors)         shoot (ShootMotors)
+├─ modules_[0..3] (LF, RF, LB, RB)    ├─ yaw_   (Motor*, GM6020)    ├─ friction_l_ (Motor*)
+│    ├─ drive (Motor*, M3508)         └─ pitch_ (Motor*, GM6020)    ├─ friction_r_ (Motor*)
+│    ├─ steer (Motor*, GM6020)                                      └─ loader_     (Motor*)
+│    └─ heading_deg / target_speed / drive_scale  ← 解算观测
+└─ vx_ / vy_ / wz_                     ← 机体速度指令
 
 Motor<DjiDriver, CascadePid>
 ├─ driver_      (DjiDriver)
@@ -81,17 +85,17 @@ Motor<DjiDriver, CascadePid>
 └─ enabled_
 ```
 
-### Watch 变量 (以底盘左前轮为例)
+### Watch 变量 (以左前驱动为例, GDB 中 std::array 元素路径为 `modules_._M_elems[0]`)
 
 | 变量路径 | 含义 |
 |---|---|
-| `chassis.lf_->ref_` | 速度设定值 |
-| `chassis.lf_->driver_.measure_.speed_aps` | 编码器反馈速度 (deg/s) |
-| `chassis.lf_->controller_.speed_pid_.err_` | 当前误差 |
-| `chassis.lf_->controller_.speed_pid_.pout_` | P 项输出 |
-| `chassis.lf_->controller_.speed_pid_.iout_` | I 项输出 |
-| `chassis.lf_->controller_.speed_pid_.dout_` | D 项输出 |
-| `chassis.lf_->controller_.speed_pid_.output_` | PID 总输出 |
+| `chassis.modules_[0].drive->ref_` | 速度设定值 |
+| `chassis.modules_[0].drive->driver_.measure_.speed_aps` | 编码器反馈速度 (deg/s) |
+| `chassis.modules_[0].drive->controller_.speed_pid_.err_` | 当前误差 |
+| `chassis.modules_[0].drive->controller_.speed_pid_.pout_` | P 项输出 |
+| `chassis.modules_[0].drive->controller_.speed_pid_.iout_` | I 项输出 |
+| `chassis.modules_[0].drive->controller_.speed_pid_.dout_` | D 项输出 |
+| `chassis.modules_[0].drive->controller_.speed_pid_.output_` | PID 总输出 |
 
 ### 在线改参
 
@@ -105,7 +109,7 @@ PID 参数均为普通成员变量 (非 const), debugger 写入即时生效:
 | `...speed_pid_.max_out_` | 输出上限 |
 | `...speed_pid_.integral_limit_` | 积分限幅 |
 
-云台串级 PID 同理, 将 `chassis.lf_` 替换为 `gimbal.yaw_` 或 `gimbal.pitch_`, 分别调 `angle_pid_` (外环) 和 `speed_pid_` (内环)。
+云台串级 PID 同理, 将 `chassis.modules_[0].drive` 替换为 `gimbal.yaw_` 或 `gimbal.pitch_`, 分别调 `angle_pid_` (外环) 和 `speed_pid_` (内环)。
 
 ### 固化参数
 

@@ -4,15 +4,19 @@
 #include "sal_dwt.h"
 
 // 按板型条件编译子系统
+// ONE_BOARD: 底盘 + 云台 (大 Yaw); 发射与舵向 GM6020 在 CAN2 上 ID 冲突, 只在 GIMBAL_BOARD 运行
 #if defined(ONE_BOARD) || defined(CHASSIS_BOARD)
 #include "chassis_motors.hpp"
 static ChassisMotors chassis;
 #endif
 
-#if defined(GIMBAL_BOARD)          // ONE_BOARD 调试期间只跑底盘，跳过云台/射击
+#if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
 #include "gimbal_motors.hpp"
-#include "shoot_motors.hpp"
 static GimbalMotors gimbal;
+#endif
+
+#if defined(GIMBAL_BOARD)
+#include "shoot_motors.hpp"
 static ShootMotors  shoot;
 #endif
 
@@ -29,8 +33,10 @@ void MotorTaskStart() {
 #if defined(ONE_BOARD) || defined(CHASSIS_BOARD)
     chassis.Init();
 #endif
-#if defined(GIMBAL_BOARD)
+#if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
     gimbal.Init();
+#endif
+#if defined(GIMBAL_BOARD)
     shoot.Init();
 #endif
 
@@ -48,7 +54,7 @@ void MotorTaskStart() {
             float dt = motor_dwt.DwtGetDeltaT();
 
             // 全部 1kHz 更新
-#if defined(GIMBAL_BOARD)
+#if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
             gimbal.Tick(dt);
 #endif
 #if defined(ONE_BOARD) || defined(CHASSIS_BOARD)

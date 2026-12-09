@@ -9,6 +9,9 @@ uint8_t DmDriver::instance_count_ = 0;
 // ---- 构造函数 ----
 DmDriver::DmDriver(const DmDriverConfig& cfg)
     : mode_(cfg.mode),
+      p_max_(cfg.p_max),
+      v_max_(cfg.v_max),
+      t_max_(cfg.t_max),
       cmd_id_(cfg.cmd_id ? cfg.cmd_id : cfg.tx_id),
       tx_len_(cfg.mode == DmControlMode::VELOCITY ? 4 : 8) {
     // 创建 SAL CAN 实例
@@ -40,8 +43,7 @@ DmDriver::DmDriver(const DmDriverConfig& cfg)
 void DmDriver::SetOutput(float output) {
     if (mode_ == DmControlMode::VELOCITY) {
         // 入参 deg/s → rad/s, 限幅后打包 4 字节 float 速度帧 (小端, STM32 原生)
-        float vel = math::Clamp(output * math::DEGREE_2_RAD,
-                                dm_motor::V_MIN, dm_motor::V_MAX);
+        float vel = math::ClampAbs(output * math::DEGREE_2_RAD, v_max_);
         std::memcpy(tx_buf_, &vel, sizeof(float));
         tx_buf_[4] = tx_buf_[5] = tx_buf_[6] = tx_buf_[7] = 0;
         tx_pending_ = true;
@@ -57,18 +59,18 @@ void DmDriver::SetMitOutput(float pos, float vel,
     using namespace dm_motor;
     using namespace mit_codec;
 
-    torque = math::Clamp(torque, T_MIN, T_MAX);
-    pos    = math::Clamp(pos,    P_MIN, P_MAX);
-    vel    = math::Clamp(vel,    V_MIN, V_MAX);
+    torque = math::ClampAbs(torque, t_max_);
+    pos    = math::ClampAbs(pos,    p_max_);
+    vel    = math::ClampAbs(vel,    v_max_);
     kp     = math::Clamp(kp,    KP_MIN, KP_MAX);
     kd     = math::Clamp(kd,    KD_MIN, KD_MAX);
 
     PackMitFrame(tx_buf_,
-                 FloatToUint(pos, P_MIN, P_MAX, 16),
-                 FloatToUint(vel, V_MIN, V_MAX, 12),
+                 FloatToUint(pos, -p_max_, p_max_, 16),
+                 FloatToUint(vel, -v_max_, v_max_, 12),
                  FloatToUint(kp,  KP_MIN, KP_MAX, 12),
                  FloatToUint(kd,  KD_MIN, KD_MAX, 12),
-                 FloatToUint(torque, T_MIN, T_MAX, 12));
+                 FloatToUint(torque, -t_max_, t_max_, 12));
     tx_pending_ = true;
 }
 
@@ -154,7 +156,6 @@ void DmDriver::FlushAll() {
 
 // ---- CAN 反馈解码 (ISR context) ----
 void DmDriver::DecodeFeedback(const uint8_t* data) {
-    using namespace dm_motor;
     using namespace mit_codec;
 
     // 离线→上线边沿: 标记需重发使能 (通讯恢复/电机上电晚于主控时自愈)
@@ -168,11 +169,11 @@ void DmDriver::DecodeFeedback(const uint8_t* data) {
     auto& fb = dm_fb_;
     fb.position = UintToFloat(
         (static_cast<uint16_t>(data[1]) << 8) | data[2],
-        P_MIN, P_MAX, 16);
+        -p_max_, p_max_, 16);
 
-    // 多圈累加: position 限幅在 ±12.5rad, 连续旋转会从 +P_MAX 回绕到 P_MIN,
+    // 多圈累加: position 限幅在 ±p_max, 连续旋转会从 +p_max 回绕到 -p_max,
     // 检测跨越回绕点(跳变 > 半个量程)并补偿, 得到真实多圈角度
-    constexpr float SPAN = P_MAX - P_MIN;  // 25 rad
+    const float SPAN = 2.0f * p_max_;
     if (!pos_init_) {
         last_raw_pos_ = fb.position;
         pos_init_ = true;
@@ -186,11 +187,11 @@ void DmDriver::DecodeFeedback(const uint8_t* data) {
 
     fb.velocity = UintToFloat(
         (static_cast<uint16_t>(data[3]) << 4) | (data[4] >> 4),
-        V_MIN, V_MAX, 12);
+        -v_max_, v_max_, 12);
 
     fb.torque = UintToFloat(
         (static_cast<uint16_t>(data[4] & 0x0F) << 8) | data[5],
-        T_MIN, T_MAX, 12);
+        -t_max_, t_max_, 12);
 
     fb.t_mos   = static_cast<float>(data[6]);
     fb.t_rotor = static_cast<float>(data[7]);

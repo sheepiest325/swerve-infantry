@@ -52,6 +52,12 @@ struct DmDriverConfig {
     uint32_t cmd_id = 0;       // 使能/零位特殊帧发送 ID; 0 = 同 tx_id
     DmControlMode mode = DmControlMode::MIT;
     bool zero_on_init = false; // 构造时是否发送零位命令(写 Flash, 仅需绝对零位的场景开启)
+
+    // MIT 映射范围 (对称 ±max), 必须与达妙上位机中该电机的 PMAX/VMAX/TMAX 一致,
+    // 否则下发力矩被缩放、反馈角度/速度解码错误
+    float p_max = dm_motor::P_MAX;  // rad
+    float v_max = dm_motor::V_MAX;  // rad/s
+    float t_max = dm_motor::T_MAX;  // N·m
 };
 
 /// DM (达妙) 电机驱动（MIT / 速度模式，单电机独立发送）
@@ -65,7 +71,7 @@ struct DmDriverConfig {
 ///
 /// 反馈到 MotorMeasure 的映射:
 ///   total_angle ← 多圈累加后的 position × RAD_2_DEGREE (deg)
-///       (MIT 反馈 position 限幅 ±12.5rad, 连续旋转会回绕; 驱动内部跨零累加,
+///       (MIT 反馈 position 限幅 ±p_max, 连续旋转会回绕; 驱动内部跨零累加,
 ///        拨弹盘等多圈定位场景依赖此累加值)
 ///   speed_aps   ← velocity × RAD_2_DEGREE (deg/s)
 ///   ecd 相关字段不使用（MIT 电机无原始编码器值）
@@ -124,6 +130,9 @@ private:
     DmFeedback dm_fb_{};
     sal::CanInstance* can_ = nullptr;
     DmControlMode mode_ = DmControlMode::MIT;
+    float p_max_ = dm_motor::P_MAX;
+    float v_max_ = dm_motor::V_MAX;
+    float t_max_ = dm_motor::T_MAX;
     uint32_t cmd_id_ = 0;        // 使能/零位帧发送 ID
     uint8_t tx_len_ = 8;         // 控制帧 DLC (MIT=8, 速度模式=4)
     uint8_t tx_buf_[8] = {};

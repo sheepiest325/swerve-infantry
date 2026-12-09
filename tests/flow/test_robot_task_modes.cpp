@@ -66,6 +66,10 @@ TEST(RobotTaskModes, StartRegistersAndInits) {
     ASSERT_EQ(test::TaskRegistry().size(), 1u);
     EXPECT_EQ(test::TaskRegistry()[0].name, "robot");
     test::RunTaskInit("robot");
+    // 大 Yaw 在线 (离线时目标跟随反馈, 见 YawOfflineTargetTracksFeed)
+    GimbalFeedData feed{};
+    feed.yaw_online = true;
+    gimbal_feed_topic.Publish(feed);
 }
 
 TEST(RobotTaskModes, RemoteOfflineForcesZeroForce) {
@@ -139,6 +143,23 @@ TEST(RobotTaskModes, StickIntegratesTargetWhenNoVision) {
     PublishRcAndStep(rc);
     EXPECT_NEAR(Gimbal().yaw, yaw_before + 4.0f, 1e-3f);
     EXPECT_EQ(g_last_aim, vision::AimMode::OFF);
+}
+
+TEST(RobotTaskModes, YawOfflineTargetTracksFeed) {
+    // 大 Yaw 掉线: 目标跟随反馈, 摇杆不累加; 恢复后从当前反馈起步
+    GimbalFeedData feed{};
+    feed.yaw_total  = 123.0f;
+    feed.yaw_online = false;
+    gimbal_feed_topic.Publish(feed);
+    auto rc = MakeRc(SwitchPos::MID);
+    rc.ch_r_x = 660;
+    PublishRcAndStep(rc);
+    EXPECT_NEAR(Gimbal().yaw, 123.0f, 1e-3f);
+
+    feed.yaw_online = true;
+    gimbal_feed_topic.Publish(feed);
+    PublishRcAndStep(rc);
+    EXPECT_NEAR(Gimbal().yaw, 127.0f, 1e-3f);
 }
 
 TEST(RobotTaskModes, DialControlsLoader) {

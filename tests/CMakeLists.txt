@@ -108,6 +108,7 @@ rmec_add_test(test_pid
     unit/test_pid.cpp
     ${RMEC_CORE}/module/algorithm/pid_controller.cpp
 )
+rmec_add_test(test_swerve_kinematics unit/test_swerve_kinematics.cpp)
 rmec_add_fake_test(test_float2str
     unit/test_float2str.cpp
     ${RMEC_CORE}/sal/log/log.cc
@@ -132,12 +133,9 @@ rmec_add_flow_test(test_shoot_loader
     ${RMEC_CORE}/module/algorithm/pid_controller.cpp
     ${RMEC_CORE}/sal/log/log.cc
 )
-rmec_add_flow_test(test_topic_wiring
-    flow/test_topic_wiring.cpp
+# motor_task 按板型裁剪子系统, 数据流测试按板型各建一个二进制 (与 CI 固件矩阵对应)
+set(RMEC_MOTOR_TASK_DEPS
     ${RMEC_CORE}/app/motor_task/motor_task.cpp
-    ${RMEC_CORE}/app/motor_task/chassis_motors.cpp
-    ${RMEC_CORE}/app/motor_task/gimbal_motors.cpp
-    ${RMEC_CORE}/app/motor_task/shoot_motors.cpp
     ${RMEC_CORE}/module/motor/driver/dji_driver.cpp
     ${RMEC_CORE}/module/motor/driver/dm_driver.cpp
     ${RMEC_CORE}/module/motor/driver/ht_driver.cpp
@@ -147,3 +145,17 @@ rmec_add_flow_test(test_topic_wiring
     ${RMEC_CORE}/sal/dwt/sal_dwt.cc
     ${RMEC_CORE}/sal/log/log.cc
 )
+rmec_add_flow_test(test_topic_wiring
+    flow/test_topic_wiring.cpp
+    ${RMEC_CORE}/app/motor_task/chassis_motors.cpp
+    ${RMEC_CORE}/app/motor_task/gimbal_motors.cpp
+    ${RMEC_MOTOR_TASK_DEPS}
+)
+target_compile_definitions(test_topic_wiring PRIVATE ONE_BOARD)
+rmec_add_flow_test(test_topic_wiring_gimbal
+    flow/test_topic_wiring_gimbal.cpp
+    ${RMEC_CORE}/app/motor_task/gimbal_motors.cpp
+    ${RMEC_CORE}/app/motor_task/shoot_motors.cpp
+    ${RMEC_MOTOR_TASK_DEPS}
+)
+target_compile_definitions(test_topic_wiring_gimbal PRIVATE GIMBAL_BOARD)

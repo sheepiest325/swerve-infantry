@@ -84,12 +84,44 @@ inline constexpr float    PITCH_MIN_ANGLE            = -20.0f;
 
 // ======================== 底盘 ========================
 
-inline constexpr float WHEEL_BASE              = 350.0f;  // mm, 前后轮距
-inline constexpr float TRACK_WIDTH             = 300.0f;  // mm, 左右轮距
+// 正方形布置: 边长 362.13 mm, 对角线 512.13 mm
+inline constexpr float WHEEL_BASE              = 362.13f; // mm, 前后轮距
+inline constexpr float TRACK_WIDTH             = 362.13f; // mm, 左右轮距
 inline constexpr float CENTER_GIMBAL_OFFSET_X  = 0.0f;    // mm
 inline constexpr float CENTER_GIMBAL_OFFSET_Y  = 0.0f;
 inline constexpr float RADIUS_WHEEL            = 60.0f;   // mm
 inline constexpr float REDUCTION_RATIO_WHEEL   = 19.0f;
+
+// 遥控器满杆对应的机体速度 (架空调试用, 偏保守)
+inline constexpr float CHASSIS_RC_MAX_V        = 1.5f;    // m/s
+inline constexpr float CHASSIS_RC_MAX_WZ       = 4.0f;    // rad/s, 逆时针为正
+inline constexpr int16_t CHASSIS_RC_DEADBAND   = 10;      // 摇杆死区 (通道值)
+
+// 单轮线速度上限, 超过时四轮等比缩小 (M3508 19:1 + 60 mm 轮空载约 3 m/s)
+inline constexpr float CHASSIS_MAX_WHEEL_SPEED = 2.5f;    // m/s
+
+// 轮速低于此值时保持舵向不动 (静止锁舵, 防舵向抖动)
+inline constexpr float STEER_HOLD_SPEED        = 0.02f;   // m/s
+// 舵向误差小于此值时 cos³ 补偿取 1 (约 0.05 rad)
+inline constexpr float STEER_ALIGN_DEADBAND    = 3.0f;    // deg
+
+// 舵向编码器增大方向: +1 = 俯视逆时针, -1 = 俯视顺时针
+// 2026-12-09 实测: 前进反向且左右正确 → 舵向与驱动同时反向, 取 -1
+inline constexpr float STEER_ANGLE_DIR         = -1.0f;
+
+// 舵向零位: 轮子朝正前方、驱动正转推车前进时的 GM6020 编码器值 (0~8191)
+// 2026-12-09 实测标定 (调试器读 ecd); 驱动正转方向待验证, 若某轮反向用 DRIVE_xx_DIR 修正
+inline constexpr uint16_t STEER_LF_OFFSET_ECD  = 1663;
+inline constexpr uint16_t STEER_RF_OFFSET_ECD  = 7870;
+inline constexpr uint16_t STEER_LB_OFFSET_ECD  = 7839;
+inline constexpr uint16_t STEER_RB_OFFSET_ECD  = 297;
+
+// 驱动电机方向: 舵向在零位时, 正转使轮子向前滚为 +1, 否则 -1
+// 2026-12-09 实测: 四轮均反向
+inline constexpr float DRIVE_LF_DIR            = -1.0f;
+inline constexpr float DRIVE_RF_DIR            = -1.0f;
+inline constexpr float DRIVE_LB_DIR            = -1.0f;
+inline constexpr float DRIVE_RB_DIR            = -1.0f;
 
 // ======================== 发射 ========================
 
@@ -101,7 +133,8 @@ inline constexpr float LOADER_BURST_SPEED      = 720.0f;
 // ======================== 电机 CAN 句柄 ========================
 
 #define CHASSIS_CAN_HANDLE  hcan1
-#define YAW_CAN_HANDLE      hcan1
+#define STEER_CAN_HANDLE    hcan2
+#define YAW_CAN_HANDLE      hcan2   // 大 Yaw DM4310
 #define PITCH_CAN_HANDLE    hcan1
 #define FRICTION_CAN_HANDLE hcan2
 #define LOADER_CAN_HANDLE   hcan2
@@ -142,7 +175,7 @@ inline constexpr float STEER_SPEED_KD             = 0.0f;
 inline constexpr float STEER_SPEED_MAX_OUT        = 2.93f;   // A
 inline constexpr float STEER_SPEED_INTEGRAL_LIMIT = 0.366f;  // 2000/5461.3
 
-// 舵向电机 GM6020 CAN ID (#1-#4, 命令帧 0x1FF)
+// 舵向电机 GM6020 CAN ID (#1-#4, 电流模式命令帧 0x1FE, 反馈 0x205~0x208)
 inline constexpr uint8_t STEER_LF_MOTOR_ID = 1;
 inline constexpr uint8_t STEER_RF_MOTOR_ID = 2;
 inline constexpr uint8_t STEER_LB_MOTOR_ID = 3;
@@ -150,18 +183,22 @@ inline constexpr uint8_t STEER_RB_MOTOR_ID = 4;
 
 // ======================== 云台电机 PID ========================
 
-// Yaw GM6020 — 角度环 (外环, 输出: deg/s 速度参考, 不受电压换算影响)
-inline constexpr float YAW_ANGLE_KP              = 8.0f;
+// 大 Yaw DM4310 — MIT 纯力矩: 主控跑角度→速度串级, 输出力矩 (N·m)
+// 反馈用电机自身多圈角度 / 速度 (不用 IMU)
+// 初值由 Steer-Omni 云台工程 (1 kHz 增量式, rad/s) 换算到本框架 (deg, deg/s, 含 dt):
+//   角度 kp 0.6 rad/s/deg → ×57.3; kd 0.1/tick → ×0.001×57.3; 限幅 4 rad/s → 229 deg/s
+//   速度 kp 0.8 N·m/(rad/s) → ÷57.3; ki 0.0003/tick → ÷0.001÷57.3; 限幅 4 N·m, 积分 0.5 N·m
+// TODO: 原工程反馈是 IMU, 换编码器后需重新整定
+inline constexpr float YAW_ANGLE_KP              = 34.38f;
 inline constexpr float YAW_ANGLE_KI              = 0.0f;
-inline constexpr float YAW_ANGLE_KD              = 0.0f;
-inline constexpr float YAW_ANGLE_MAX_OUT         = 500.0f;
+inline constexpr float YAW_ANGLE_KD              = 0.00573f;
+inline constexpr float YAW_ANGLE_MAX_OUT         = 229.2f;   // deg/s
 
-// Yaw GM6020 — 速度环 (内环, 输出单位: V)
-inline constexpr float YAW_SPEED_KP              = 0.04f;
-inline constexpr float YAW_SPEED_KI              = 0.008f;
+inline constexpr float YAW_SPEED_KP              = 0.01396f;
+inline constexpr float YAW_SPEED_KI              = 0.005236f;
 inline constexpr float YAW_SPEED_KD              = 0.0f;
-inline constexpr float YAW_SPEED_MAX_OUT         = 24.0f;
-inline constexpr float YAW_SPEED_INTEGRAL_LIMIT  = 8.0f;
+inline constexpr float YAW_SPEED_MAX_OUT         = 4.0f;     // N·m
+inline constexpr float YAW_SPEED_INTEGRAL_LIMIT  = 0.5f;     // N·m
 
 // Pitch GM6020 — 角度环 (外环, 输出: deg/s 速度参考, 不受电压换算影响)
 inline constexpr float PITCH_ANGLE_KP            = 6.0f;
@@ -176,8 +213,7 @@ inline constexpr float PITCH_SPEED_KD            = 0.0f;
 inline constexpr float PITCH_SPEED_MAX_OUT       = 24.0f;
 inline constexpr float PITCH_SPEED_INTEGRAL_LIMIT = 8.0f;
 
-// GM6020 motor_id (拨码开关)
-inline constexpr uint8_t YAW_MOTOR_ID            = 1;
+// Pitch GM6020 motor_id (拨码开关)
 inline constexpr uint8_t PITCH_MOTOR_ID          = 2;
 
 // ======================== 发射电机 PID ========================
@@ -209,6 +245,19 @@ inline constexpr uint32_t LOADER_DM_MST_ID       = 0x17;  // 反馈 Master ID
 inline constexpr uint32_t LOADER_DM_TX_ID        = 0x200 + LOADER_DM_CAN_ID;  // 速度帧 0x207
 // 速度模式: 使能帧和控制帧都发到 0x200+CAN_ID (MIT 模式才用基础 CAN_ID)
 inline constexpr uint32_t LOADER_DM_CMD_ID       = LOADER_DM_TX_ID;  // 0x207
+
+// ======================== 大 Yaw DM4310 (CAN2, MIT 模式) ========================
+//   达妙上位机需设置: 控制模式 MIT, CAN_ID = 0x0A, MST_ID = 0x1A,
+//   PMAX = 3.14159, VMAX = 30, TMAX = 10 (改动时与下方常量同步)
+//   MIT 模式控制帧与使能帧都发到 CAN_ID
+//   避开 CAN2 上 DJI 占用: 命令 0x1FE/0x1FF/0x200/0x2FE/0x2FF, 反馈 0x205~0x208
+inline constexpr uint32_t YAW_DM_CAN_ID        = 0x0A;
+inline constexpr uint32_t YAW_DM_MST_ID        = 0x1A;
+inline constexpr uint32_t YAW_DM_TX_ID         = YAW_DM_CAN_ID;
+inline constexpr uint32_t YAW_DM_CMD_ID        = YAW_DM_CAN_ID;
+inline constexpr float    YAW_DM_P_MAX         = 3.14159f;  // rad
+inline constexpr float    YAW_DM_V_MAX         = 30.0f;     // rad/s
+inline constexpr float    YAW_DM_T_MAX         = 10.0f;     // N·m
 
 // ======================== 双板通信 ========================
 

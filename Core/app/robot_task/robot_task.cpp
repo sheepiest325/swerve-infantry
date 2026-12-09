@@ -107,7 +107,12 @@ static void RobotTick() {
             pitch_target = vision.pitch * math::RAD_2_DEGREE;
         } else {
             // 遥控器控制: 增量式
+#if defined(ONE_BOARD)
+            // 单板底盘直读遥控器, 右摇杆左右已用于底盘 wz, yaw 改用侧面拨轮
+            float ch_yaw   = static_cast<float>(rc.dial) / CH_FULL_SCALE;
+#else
             float ch_yaw   = static_cast<float>(rc.ch_r_x) / CH_FULL_SCALE;
+#endif
             float ch_pitch = static_cast<float>(rc.ch_r_y) / CH_FULL_SCALE;
 
             yaw_target   += ch_yaw   * YAW_SENSITIVITY   * ROBOT_DT;
@@ -115,6 +120,11 @@ static void RobotTick() {
         }
 
         pitch_target = math::Clamp(pitch_target, PITCH_MIN_ANGLE, PITCH_MAX_ANGLE);
+    }
+
+    // 大 Yaw 无有效反馈 (未上电/掉线) 时目标跟随反馈, 恢复后从当前位置起步不突跳
+    if (!feed.yaw_online) {
+        yaw_target = feed.yaw_total;
     }
 
     last_mode = mode;
