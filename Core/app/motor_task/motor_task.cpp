@@ -11,9 +11,39 @@
 
 #if defined(LOADER_SPIN_TEST)
 #include "dm_driver.hpp"
+#include "math.hpp"
+#include <cmath>
 // 输出轴速度 (deg/s), 360 = 1 圈/秒; 正常连发为 LOADER_BURST_SPEED
-static constexpr float LOADER_SPIN_TEST_SPEED = 360.0f;
+// 2026-12-10 手转实测: 顺时针转时编码器角减小, 故负速度 = 顺时针
+static constexpr float LOADER_SPIN_TEST_SPEED = -720.0f;
+// 0 = 失能只读编码器 (手转查方向), 1 = 恒速转
+#define LOADER_SPIN_TEST_RUN 1
 static DmDriver* loader_test = nullptr;
+
+// 堵转判定: 电机在线满 STALL_GRACE_MS 后, 实测速度连续 STALL_TIME_MS 低于目标的 STALL_RATIO
+// 用比例判定: 反馈速度量程 (v_max) 若与电机设置不符只会整体缩放, 不至于误判
+// 判为堵转或电机报故障 (过温/过流等) → 失能并锁存到复位, 蜂鸣器响一声
+static constexpr uint16_t STALL_GRACE_MS = 300;
+static constexpr uint16_t STALL_TIME_MS  = 300;
+static constexpr float    STALL_RATIO    = 0.2f;
+static uint16_t online_ms = 0;
+static uint16_t stall_ms  = 0;
+
+// 蜂鸣器 TIM4 CH3: 定时器 1 MHz (PSC 167 @ 168 MHz), ARR 369 → 约 2.7 kHz
+#include "sal_pwm.h"
+static constexpr uint32_t BUZZER_PERIOD  = 369;
+static constexpr uint16_t BUZZER_BEEP_MS = 200;
+static sal::PwmInstance* buzzer = nullptr;
+static uint16_t beep_ms = 0;
+
+// 调试器观测 (运行中直接读内存): 反馈原始位置 rad / 速度 rad/s / 多圈角 deg / 在线 / 堵转锁存
+extern "C" {
+volatile float    loader_dbg_pos_rad   = 0;
+volatile float    loader_dbg_vel_rad_s = 0;
+volatile float    loader_dbg_total_deg = 0;
+volatile uint32_t loader_dbg_online    = 0;
+volatile uint32_t loader_dbg_stalled   = 0;  // 1 = 堵转, 2 = 电机故障
+}
 #else
 
 // 按板型条件编译子系统
@@ -57,6 +87,13 @@ void MotorTaskStart() {
         cfg.cmd_id     = LOADER_DM_CMD_ID;
         cfg.mode       = DmControlMode::VELOCITY;
         loader_test = new DmDriver(cfg);    // 构造即发使能帧
+#if !LOADER_SPIN_TEST_RUN
+        loader_test->SendModeCmd(DmModeCmd::RESET_MODE);  // 立即失能, 不转
+#endif
+        buzzer = new sal::PwmInstance({&htim4, TIM_CHANNEL_3});
+        buzzer->SetPeriod(BUZZER_PERIOD);
+        buzzer->SetCompare(0);
+        buzzer->Start();
     }
 #else
 #if defined(ONE_BOARD) || defined(CHASSIS_BOARD)
@@ -87,8 +124,46 @@ void MotorTaskStart() {
 #if defined(LOADER_SPIN_TEST)
             (void)dt;
             loader_test->TickOffline();
-            // 每拍都发: 达妙通讯丢失保护收不到指令会退出使能
-            loader_test->SetOutput(LOADER_SPIN_TEST_SPEED);
+#if LOADER_SPIN_TEST_RUN
+            if (loader_dbg_stalled == 0) {
+                const bool online = loader_test->IsOnline();
+                online_ms = online ? (online_ms < STALL_GRACE_MS ? online_ms + 1 : online_ms) : 0;
+                const float target_rad_s = LOADER_SPIN_TEST_SPEED * math::DEGREE_2_RAD;
+                const bool slow = std::fabs(loader_test->DmMeasure().velocity) <
+                                  STALL_RATIO * std::fabs(target_rad_s);
+                stall_ms = (online_ms >= STALL_GRACE_MS && slow)
+                         ? (stall_ms < STALL_TIME_MS ? stall_ms + 1 : stall_ms) : 0;
+
+                if (online && loader_test->IsFaulted())
+                    loader_dbg_stalled = 2;
+                else if (stall_ms >= STALL_TIME_MS)
+                    loader_dbg_stalled = 1;
+
+                if (loader_dbg_stalled != 0) {
+                    // RESET 同时清 want_enable_, MaintainAll 不会再自动重使能
+                    loader_test->SendModeCmd(DmModeCmd::RESET_MODE);
+                    beep_ms = BUZZER_BEEP_MS;
+                } else {
+                    // 每拍都发: 达妙通讯丢失保护收不到指令会退出使能
+                    loader_test->SetOutput(LOADER_SPIN_TEST_SPEED);
+                }
+            }
+            // 蜂鸣器: 50% 占空比响 BUZZER_BEEP_MS
+            if (beep_ms > 0) {
+                buzzer->SetCompare(--beep_ms > 0 ? BUZZER_PERIOD / 2 : 0);
+            }
+#else
+            // 只读编码器: 每 10 ms 发一次失能帧, 电机回一帧反馈; 失能后可手转
+            static uint16_t poll_cnt = 0;
+            if (++poll_cnt >= 10) {
+                poll_cnt = 0;
+                loader_test->SendModeCmd(DmModeCmd::RESET_MODE);
+            }
+#endif
+            loader_dbg_pos_rad   = loader_test->DmMeasure().position;
+            loader_dbg_vel_rad_s = loader_test->DmMeasure().velocity;
+            loader_dbg_total_deg = loader_test->Measure().total_angle;
+            loader_dbg_online    = loader_test->IsOnline() ? 1u : 0u;
 #else
             // 全部 1kHz 更新
 #if defined(ONE_BOARD) || defined(GIMBAL_BOARD)

@@ -58,4 +58,14 @@ namespace sal {
         __HAL_TIM_SET_COMPARE(handle_, channel_, (uint32_t)(duty * arr));
     }
 
+    /**
+     * @brief 设置自动重装值 (改 PWM 频率)
+     *
+     * @param period ARR 值
+     */
+    void PwmInstance::SetPeriod(uint32_t period)
+    {
+        __HAL_TIM_SET_AUTORELOAD(handle_, period);
+    }
+
 } // namespace sal
