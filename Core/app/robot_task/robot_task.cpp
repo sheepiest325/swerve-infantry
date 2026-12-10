@@ -3,6 +3,7 @@
 #include "robot_def.hpp"
 #include "robot_topics.hpp"
 #include "math.hpp"
+#include "swerve_kinematics.hpp"
 #include "vision_task.hpp"
 #include "remote_task.hpp"
 #include "referee_task.hpp"
@@ -11,13 +12,12 @@
 // ======================== 灵敏度常量 ========================
 
 // 摇杆满杆对应的角速度 (deg/s)
-// yaw 须低于 YAW_ANGLE_MAX_OUT (229.2 deg/s), 否则目标跑在电机前面, 松杆后继续追
+// yaw 须低于 SMALL_YAW_ANGLE_MAX_OUT (229.2 deg/s), 否则目标跑在电机前面, 松杆后继续追
 static constexpr float YAW_SENSITIVITY   = 200.0f;
-static_assert(YAW_SENSITIVITY < YAW_ANGLE_MAX_OUT, "yaw 摇杆速度超过角度环限幅, 电机追不上");
-static constexpr float PITCH_SENSITIVITY = 1000.0f;
-
-// 摇杆满杆对应的底盘轮速 (电机转子 deg/s) // TODO: 实测标定
-static constexpr float CHASSIS_SPEED_SENSITIVITY = 20000.0f;
+static_assert(YAW_SENSITIVITY < SMALL_YAW_ANGLE_MAX_OUT, "yaw 摇杆速度超过角度环限幅, 电机追不上");
+// 取自 Steer-Omni 云台工程: ch[3] × 0.0002 deg/tick @ 1 kHz, 满杆 660 → 132 deg/s
+static constexpr float PITCH_SENSITIVITY = 132.0f;
+static_assert(PITCH_SENSITIVITY < PITCH_ANGLE_MAX_OUT, "pitch 摇杆速度超过角度环限幅, 电机追不上");
 
 // 拨轮触发阈值 (满量程 660 的一半)
 static constexpr int16_t DIAL_THRESHOLD = 330;
@@ -34,7 +34,6 @@ static constexpr float    ROBOT_DT        = static_cast<float>(ROBOT_PERIOD_MS) 
 static TopicReader<remote::Dt7Data>*       rc_reader          = nullptr;
 static TopicReader<vision::VisionRxData>*  vision_reader      = nullptr;
 static TopicReader<GimbalFeedData>*        gimbal_feed_reader = nullptr;
-static TopicReader<InsData>*               ins_reader         = nullptr;
 static TopicReader<referee::RefereeData>*  referee_reader     = nullptr;
 
 static float yaw_target   = 0;
@@ -43,12 +42,17 @@ static GimbalMode last_mode = GimbalMode::ZERO_FORCE;
 
 // ======================== 实现 ========================
 
+// 摇杆通道 → [-1, 1], 死区内为 0
+static float StickToUnit(int16_t ch) {
+    if (ch > -CHASSIS_RC_DEADBAND && ch < CHASSIS_RC_DEADBAND) return 0.0f;
+    return math::ClampAbs(static_cast<float>(ch) / CH_FULL_SCALE, 1.0f);
+}
+
 static void RobotInit() {
     rc_reader          = remote_topic.Subscribe();
     vision_reader      = vision_topic.Subscribe();
-    gimbal_feed_reader  = gimbal_feed_topic.Subscribe();
-    ins_reader          = ins_topic.Subscribe();
-    referee_reader      = referee_topic.Subscribe();
+    gimbal_feed_reader = gimbal_feed_topic.Subscribe();
+    referee_reader     = referee_topic.Subscribe();
 }
 
 static void RobotTick() {
@@ -61,13 +65,9 @@ static void RobotTick() {
     static vision::VisionRxData vision{};
     vision_reader->Read(vision);
 
-    // 读取云台反馈
+    // 读取云台反馈 (IMU 姿态 + 小 Yaw 编码器相对角)
     static GimbalFeedData feed{};
     gimbal_feed_reader->Read(feed);
-
-    // 读取 IMU (ONE_BOARD: C 板在底盘上, gyro 即底盘实际角速度)
-    static InsData ins{};
-    ins_reader->Read(ins);
 
     // 读取裁判系统数据 (无发布者的板型上保持默认值)
     static referee::RefereeData ref{};
@@ -115,30 +115,25 @@ static void RobotTick() {
                              && (vision.control == 1);
 
         if (vision_active) {
-            // 视觉接管: 绝对目标角度 (视觉发弧度, PID 用度)
-            yaw_target   = vision.yaw * math::RAD_2_DEGREE;
+            // 视觉接管: 视觉给单圈绝对角 (rad), yaw 目标在 IMU 多圈系,
+            // 取与当前 yaw 的劣弧差叠加, 避免多圈值与单圈值相差 360k 时转整圈
+            const float vis_yaw_deg = vision.yaw * math::RAD_2_DEGREE;
+            yaw_target   = feed.yaw_total + swerve::NormalizeDeg(vis_yaw_deg - feed.yaw_total);
             pitch_target = vision.pitch * math::RAD_2_DEGREE;
         } else {
-            // 遥控器控制: 增量式, 右摇杆右推 → 俯视顺时针 (按编码器方向换算)
+            // 遥控器控制: 增量式. 右摇杆右推 → 俯视顺时针 (IMU yaw 逆时针正, 故减);
+            // 上推 → 抬头 (IMU pitch 抬头正)
             float ch_yaw   = static_cast<float>(rc.ch_r_x) / CH_FULL_SCALE;
             float ch_pitch = static_cast<float>(rc.ch_r_y) / CH_FULL_SCALE;
 
-            yaw_target   -= YAW_ENCODER_DIR * ch_yaw * YAW_SENSITIVITY * ROBOT_DT;
-            pitch_target += ch_pitch * PITCH_SENSITIVITY  * ROBOT_DT;
+            yaw_target   -= ch_yaw * YAW_SENSITIVITY * ROBOT_DT;
+            pitch_target += ch_pitch * PITCH_SENSITIVITY * ROBOT_DT;
         }
-
-#if defined(ONE_BOARD)
-        // 底盘旋转补偿: 云台目标在车体系 (大 Yaw 编码器), 底盘逆时针转 Δ 时目标反向扣 Δ,
-        // 云台在世界系保持朝向. Δ 用底盘陀螺仪实测, 含打滑/舵向滞后
-        // (其他板型 IMU 不在底盘上, 待小 Yaw 陀螺仪接入后另做)
-        const float chassis_wz = CHASSIS_GYRO_Z_DIR * ins.gyro[2];  // rad/s, 逆时针正
-        yaw_target -= YAW_ENCODER_DIR * chassis_wz * math::RAD_2_DEGREE * ROBOT_DT;
-#endif
 
         pitch_target = math::Clamp(pitch_target, PITCH_MIN_ANGLE, PITCH_MAX_ANGLE);
     }
 
-    // 大 Yaw 无有效反馈 (未上电/掉线) 时目标跟随反馈, 恢复后从当前位置起步不突跳
+    // 小 Yaw 无有效反馈 (未上电/掉线) 时目标跟随反馈, 恢复后从当前位置起步不突跳
     if (!feed.yaw_online) {
         yaw_target = feed.yaw_total;
     }
@@ -156,16 +151,25 @@ static void RobotTick() {
     cmd.yaw   = yaw_target;
     cmd.pitch = pitch_target;
     cmd.mode  = mode;
+    // 一级 Pitch: 卸力收起; 工作时默认抬起, 左拨杆下位放下
+    if (mode == GimbalMode::ZERO_FORCE)
+        cmd.pitch1 = Pitch1Pos::STOW;
+    else if (rc.sw_l == remote::SwitchPos::DOWN)
+        cmd.pitch1 = Pitch1Pos::LOWERED;
+    else
+        cmd.pitch1 = Pitch1Pos::RAISED;
     gimbal_cmd_topic.Publish(cmd);
 
     // ---- 发布底盘命令 ----
     ChassisCmdData ccmd{};
     ccmd.mode = chassis_mode;
     if (chassis_mode != ChassisMode::ZERO_FORCE) {
-        ccmd.vx = static_cast<float>(rc.ch_l_y) / CH_FULL_SCALE * CHASSIS_SPEED_SENSITIVITY;
-        ccmd.vy = static_cast<float>(rc.ch_l_x) / CH_FULL_SCALE * CHASSIS_SPEED_SENSITIVITY;
-        ccmd.wz = 0;  // 旋转通道暂未分配
+        // DT7 通道: 上/右为正; 底盘 y 左正, 故横向取反
+        ccmd.vx =  StickToUnit(rc.ch_l_y) * CHASSIS_RC_MAX_V;
+        ccmd.vy = -StickToUnit(rc.ch_l_x) * CHASSIS_RC_MAX_V;
     }
+    ccmd.small_yaw_rel    = feed.small_yaw_rel;
+    ccmd.small_yaw_online = feed.yaw_online;
     if (RefereeIsOnline()) {
         ccmd.power_limit   = static_cast<float>(ref.robot_status.chassis_power_limit);
         ccmd.buffer_energy = static_cast<float>(ref.power_heat.buffer_energy);

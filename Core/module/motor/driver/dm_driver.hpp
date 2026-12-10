@@ -33,6 +33,10 @@ enum class DmModeCmd : uint8_t {
 enum class DmControlMode : uint8_t {
     MIT,       // MIT 五参数 (pos/vel/kp/kd/torque)，SetOutput 输入为力矩 N·m
     VELOCITY,  // 速度模式，4 字节 float 速度帧，SetOutput 输入为 deg/s（内部转 rad/s）
+    // 位置速度模式 (DM-J4310-2EC 手册 P7): 帧 ID 0x100+CAN_ID, 8 字节 = float p_des (rad)
+    // + float v_des (rad/s), 均低位在前; v_des 为梯形加减速匀速段速度。
+    // 只能用 SetPosVelOutput 下发; SetOutput 在此模式下不发帧 (0 会被当成绝对位置)
+    POSITION_VELOCITY,
 };
 
 /// DM 电机 MIT 协议反馈（原始 float 值）
@@ -47,7 +51,7 @@ struct DmFeedback {
 /// DM 电机驱动配置
 struct DmDriverConfig {
     CAN_HandleTypeDef* can_handle = nullptr;
-    uint32_t tx_id = 0;        // 控制帧发送 ID (MIT=CAN_ID; 速度模式=0x200+CAN_ID)
+    uint32_t tx_id = 0;        // 控制帧发送 ID (MIT=CAN_ID; 位置速度=0x100+CAN_ID; 速度=0x200+CAN_ID)
     uint32_t rx_id = 0;        // 反馈帧 ID (Master ID / MST_ID)
     uint32_t cmd_id = 0;       // 使能/零位特殊帧发送 ID; 0 = 同 tx_id
     DmControlMode mode = DmControlMode::MIT;
@@ -67,6 +71,7 @@ struct DmDriverConfig {
 ///   - 接收 CAN 反馈并解析 position/velocity/torque/温度
 ///   - MIT 模式: SetOutput 为纯力矩, SetMitOutput 为全五参数
 ///   - 速度模式: SetOutput 为速度设定值 (deg/s, 电机内部闭环)
+///   - 位置速度模式: SetPosVelOutput 为绝对位置 + 限速 (电机内部三环)
 ///   - 静态 FlushAll() 逐一发送所有已注册实例的控制帧
 ///
 /// 反馈到 MotorMeasure 的映射:
@@ -86,10 +91,16 @@ public:
     /// 设置控制输出。
     /// MIT 模式: 入参为力矩 N·m（纯力矩，Kp=Kd=pos=vel=0）。
     /// 速度模式: 入参为速度 deg/s（与 CascadePid 速度单位一致，内部转 rad/s）。
+    /// 位置速度模式: 不发帧 (Motor::Update 失能时会调 SetOutput(0), 不能变成"转到 0 rad")。
     void SetOutput(float output);
 
     /// 全 MIT 五参数控制
     void SetMitOutput(float pos, float vel, float kp, float kd, float torque);
+
+    /// 位置速度模式控制 (仅 POSITION_VELOCITY 模式有效, 其他模式调用无效果)
+    /// @param pos_rad   目标输出轴绝对位置 (rad, 与反馈 position 同一零点)
+    /// @param vel_rad_s 运动过程最大速度 (rad/s, 取绝对值后限幅到 v_max)
+    void SetPosVelOutput(float pos_rad, float vel_rad_s);
 
     /// 获取电机反馈（MotorMeasure 格式，角度/速度已转换为 deg）
     const MotorMeasure& Measure() const { return measure_; }
@@ -134,7 +145,7 @@ private:
     float v_max_ = dm_motor::V_MAX;
     float t_max_ = dm_motor::T_MAX;
     uint32_t cmd_id_ = 0;        // 使能/零位帧发送 ID
-    uint8_t tx_len_ = 8;         // 控制帧 DLC (MIT=8, 速度模式=4)
+    uint8_t tx_len_ = 8;         // 控制帧 DLC (MIT/位置速度=8, 速度模式=4)
     uint8_t tx_buf_[8] = {};
     bool tx_pending_ = false;
     uint16_t online_cnt_ = OFFLINE_THRESHOLD;

@@ -14,7 +14,6 @@ static CanComm<BoardCommTxData, BoardCommRxData>* comm;
 static TopicReader<referee::RefereeData>* ref_reader;
 #elif defined(GIMBAL_BOARD)
 static TopicReader<ChassisCmdData>*       chassis_cmd_reader;
-static TopicReader<InsData>*              ins_reader;
 #endif
 
 void CommTaskStart() {
@@ -29,14 +28,14 @@ void CommTaskStart() {
             cfg.can_handle     = &COMM_CAN_HANDLE;
             cfg.base_tx_id     = COMM_BASE_TX_ID;
             cfg.base_rx_id     = COMM_BASE_RX_ID;
-            cfg.daemon_timeout = 100;  // 1s @ 100Hz daemon tick
+            // 100 ms @ 100Hz daemon tick: 底盘板靠它判断控制输入丢失并卸力, 与遥控 daemon 同量级
+            cfg.daemon_timeout = 10;
             comm = new CanComm<BoardCommTxData, BoardCommRxData>(cfg);
 
 #if defined(CHASSIS_BOARD)
             ref_reader         = referee_topic.Subscribe();
 #elif defined(GIMBAL_BOARD)
             chassis_cmd_reader = chassis_cmd_topic.Subscribe();
-            ins_reader         = ins_topic.Subscribe();
 #endif
         },
 
@@ -76,26 +75,39 @@ void CommTaskStart() {
                 tx.sentry_info_2          = ref.sentry_info.sentry_info_2;
             }
 #elif defined(GIMBAL_BOARD)
-            // 云台板 → 底盘板: 底盘控制命令 + 云台姿态
+            // 云台板 → 底盘板: robot_task 的底盘命令 (含小 Yaw 相对角)
             ChassisCmdData cmd{};
             if (chassis_cmd_reader->Read(cmd)) {
-                tx.chassis_mode = cmd.mode;
-                tx.vx           = cmd.vx;
-                tx.vy           = cmd.vy;
-                tx.wz           = cmd.wz;
-                tx.offset_angle = cmd.offset_angle;
-            }
-            InsData ins{};
-            if (ins_reader->Read(ins)) {
-                tx.yaw_ins = ins.euler[0];
+                tx.chassis_mode     = cmd.mode;
+                tx.vx               = cmd.vx;
+                tx.vy               = cmd.vy;
+                tx.small_yaw_rel    = cmd.small_yaw_rel;
+                tx.small_yaw_online = cmd.small_yaw_online ? 1 : 0;
             }
 #endif
             comm->Send(tx);
 
             // 接收: SeqLock 一致时才发布
             BoardCommRxData rx{};
-            if (comm->Recv(rx))
+            const bool got = comm->Recv(rx);
+            if (got)
                 board_comm_topic.Publish(rx);
+
+#if defined(CHASSIS_BOARD)
+            // 底盘板 chassis_cmd_topic 的唯一发布者. 通信断开 → ZERO_FORCE (底盘与大 Yaw 卸力);
+            // 在线但本拍 SeqLock 碰撞 → 保持上一帧
+            static ChassisCmdData ccmd{};
+            if (!comm->IsOnline()) {
+                ccmd = ChassisCmdData{};
+            } else if (got) {
+                ccmd.mode             = rx.chassis_mode;
+                ccmd.vx               = rx.vx;
+                ccmd.vy               = rx.vy;
+                ccmd.small_yaw_rel    = rx.small_yaw_rel;
+                ccmd.small_yaw_online = (rx.small_yaw_online != 0);
+            }
+            chassis_cmd_topic.Publish(ccmd);
+#endif
         },
     });
 }

@@ -117,6 +117,11 @@ rmec_add_fake_test(test_dwt_math
     unit/test_dwt_math.cpp
     ${RMEC_CORE}/sal/dwt/sal_dwt.cc
 )
+rmec_add_fake_test(test_dm_driver
+    unit/test_dm_driver.cpp
+    ${RMEC_CORE}/module/motor/driver/dm_driver.cpp
+    ${RMEC_CORE}/sal/log/log.cc
+)
 rmec_add_fake_test(test_referee_parser
     unit/test_referee_parser.cpp
     ${RMEC_CORE}/module/referee/referee.cpp
@@ -125,8 +130,8 @@ rmec_add_flow_test(test_robot_task_modes
     flow/test_robot_task_modes.cpp
     ${RMEC_CORE}/app/robot_task/robot_task.cpp
 )
-# 单板: 底盘陀螺仪补偿大 Yaw 目标 (#if ONE_BOARD 分支)
-target_compile_definitions(test_robot_task_modes PRIVATE ONE_BOARD)
+# robot_task 只在云台板 (或单板) 运行
+target_compile_definitions(test_robot_task_modes PRIVATE GIMBAL_BOARD)
 rmec_add_flow_test(test_shoot_loader
     flow/test_shoot_loader.cpp
     ${RMEC_CORE}/app/motor_task/shoot_motors.cpp
@@ -150,6 +155,7 @@ set(RMEC_MOTOR_TASK_DEPS
 rmec_add_flow_test(test_topic_wiring
     flow/test_topic_wiring.cpp
     ${RMEC_CORE}/app/motor_task/chassis_motors.cpp
+    ${RMEC_CORE}/app/motor_task/big_yaw_motors.cpp
     ${RMEC_CORE}/app/motor_task/gimbal_motors.cpp
     ${RMEC_MOTOR_TASK_DEPS}
 )

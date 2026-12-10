@@ -6,7 +6,6 @@
 #include "power_limiter.hpp"
 #include "topic.hpp"
 #include "robot_topics.hpp"
-#include "dt7_data.hpp"
 #include "swerve_kinematics.hpp"
 
 #include <array>
@@ -25,16 +24,21 @@ struct SwerveModule {
     float drive_scale = 0;         // 方向 × cos³
 };
 
-/// 四舵轮底盘, 遥控器直驱
+/// 四舵轮底盘, 执行 chassis_cmd_topic (模式与摇杆平移由 robot_task 决定)
 ///
-/// 左摇杆: 上下 → vx (前正), 左右 → vy (左正); 右摇杆左右给大 Yaw
-/// 右拨杆: 下 = 失能; 中 = 不跟随 (车头系平移, wz = 0);
-///         上 = 跟随 (云台系平移, wz 由云台夹角闭环; 大 Yaw 离线时退化为中位)
-/// 左拨杆上 = 小陀螺 (优先于跟随, 云台系平移, wz = CHASSIS_SPIN_WZ)
+/// ZERO_FORCE: 全部失能
+/// NO_FOLLOW:  车头系平移, wz = 0
+/// FOLLOW_GIMBAL_YAW: 云台系平移, wz 由云台相对车头夹角闭环
+/// ROTATE:     云台系平移, wz = CHASSIS_SPIN_WZ
+/// 跟随 / 小陀螺要求大 Yaw 闭环 (蕴含小 Yaw 闭环), 否则退化为 NO_FOLLOW
+/// 云台相对车头夹角 = 大 Yaw 相对车头 + 小 Yaw 相对大 Yaw (cmd.small_yaw_rel)
 class ChassisMotors {
 public:
     void Init();
-    void Tick(float dt);
+
+    /// @param big_yaw_rel_deg 大 Yaw 相对车头夹角 (deg, 俯视逆时针正), 见 BigYawMotors::RelDeg
+    /// @param big_yaw_closed  大 Yaw 闭环中, 见 BigYawMotors::IsClosedLoop
+    void Tick(float dt, float big_yaw_rel_deg, bool big_yaw_closed);
 
     static constexpr std::size_t kModuleCount = 4;
 
@@ -46,10 +50,8 @@ private:
     // 顺序: LF, RF, LB, RB
     std::array<SwerveModule, kModuleCount> modules_{};
 
-    TopicReader<remote::Dt7Data>* rc_reader_ = nullptr;
-    remote::Dt7Data rc_cache_{};
-    TopicReader<GimbalFeedData>* gimbal_feed_reader_ = nullptr;
-    GimbalFeedData gimbal_feed_{};
+    TopicReader<ChassisCmdData>* cmd_reader_ = nullptr;
+    ChassisCmdData cmd_cache_{};
 
     // 底盘跟随: 云台夹角 → wz
     PidController follow_pid_{};

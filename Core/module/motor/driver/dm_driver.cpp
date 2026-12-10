@@ -1,5 +1,6 @@
 #include "dm_driver.hpp"
 
+#include <cmath>
 #include <cstring>
 
 // ---- 静态成员定义 ----
@@ -47,10 +48,22 @@ void DmDriver::SetOutput(float output) {
         std::memcpy(tx_buf_, &vel, sizeof(float));
         tx_buf_[4] = tx_buf_[5] = tx_buf_[6] = tx_buf_[7] = 0;
         tx_pending_ = true;
-    } else {
+    } else if (mode_ == DmControlMode::MIT) {
         // MIT: 纯力矩 (Kp=Kd=pos=vel=0)
         SetMitOutput(0, 0, 0, 0, output);
     }
+    // POSITION_VELOCITY: 无"零输出"可言, 只接受 SetPosVelOutput
+}
+
+// ---- 位置速度模式 ----
+void DmDriver::SetPosVelOutput(float pos_rad, float vel_rad_s) {
+    if (mode_ != DmControlMode::POSITION_VELOCITY)
+        return;
+    const float vel = math::ClampAbs(std::fabs(vel_rad_s), v_max_);
+    // 手册 P7: D[0..3] = p_des, D[4..7] = v_des, float 低位在前 (STM32 小端原生布局)
+    std::memcpy(tx_buf_, &pos_rad, sizeof(float));
+    std::memcpy(tx_buf_ + 4, &vel, sizeof(float));
+    tx_pending_ = true;
 }
 
 // ---- 全 MIT 五参数控制 ----

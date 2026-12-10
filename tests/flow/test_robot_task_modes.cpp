@@ -67,7 +67,7 @@ TEST(RobotTaskModes, StartRegistersAndInits) {
     ASSERT_EQ(test::TaskRegistry().size(), 1u);
     EXPECT_EQ(test::TaskRegistry()[0].name, "robot");
     test::RunTaskInit("robot");
-    // 大 Yaw 在线 (离线时目标跟随反馈, 见 YawOfflineTargetTracksFeed)
+    // 小 Yaw 在线 (离线时目标跟随反馈, 见 YawOfflineTargetTracksFeed)
     GimbalFeedData feed{};
     feed.yaw_online = true;
     gimbal_feed_topic.Publish(feed);
@@ -140,10 +140,28 @@ TEST(RobotTaskModes, StickIntegratesTargetWhenNoVision) {
     g_vision_online = false;
     float yaw_before = Gimbal().yaw;
     auto rc = MakeRc(SwitchPos::MID);
-    rc.ch_r_x = 660;  // 满杆右推: 俯视顺时针 200 deg/s × 5 ms = 1°/步
+    rc.ch_r_x = 660;  // 满杆右推: 俯视顺时针 200 deg/s × 5 ms = 1°/步, IMU yaw 逆时针正
     PublishRcAndStep(rc);
-    EXPECT_NEAR(Gimbal().yaw, yaw_before - YAW_ENCODER_DIR * 1.0f, 1e-3f);
+    EXPECT_NEAR(Gimbal().yaw, yaw_before - 1.0f, 1e-3f);
     EXPECT_EQ(g_last_aim, vision::AimMode::OFF);
+}
+
+TEST(RobotTaskModes, VisionYawTakesShortArcInMultiTurnFrame) {
+    // IMU 多圈 yaw 在 725° (单圈 5°), 视觉给单圈 10°: 目标 730°, 不得回到 10° 转两圈
+    GimbalFeedData feed{};
+    feed.yaw_total  = 725.0f;
+    feed.yaw_online = true;
+    gimbal_feed_topic.Publish(feed);
+    g_vision_online = true;
+    vision::VisionRxData v{};
+    v.control = 1;
+    v.yaw     = 10.0f * math::DEGREE_2_RAD;
+    vision_topic.Publish(v);
+    PublishRcAndStep(MakeRc(SwitchPos::UP));
+    EXPECT_NEAR(Gimbal().yaw, 730.0f, 1e-2f);
+    g_vision_online = false;
+    feed.yaw_total = 0.0f;
+    gimbal_feed_topic.Publish(feed);
 }
 
 TEST(RobotTaskModes, YawOfflineTargetTracksFeed) {
@@ -160,25 +178,59 @@ TEST(RobotTaskModes, YawOfflineTargetTracksFeed) {
     feed.yaw_online = true;
     gimbal_feed_topic.Publish(feed);
     PublishRcAndStep(rc);
-    EXPECT_NEAR(Gimbal().yaw, 123.0f - YAW_ENCODER_DIR * 1.0f, 1e-3f);
+    EXPECT_NEAR(Gimbal().yaw, 123.0f - 1.0f, 1e-3f);
 }
 
-TEST(RobotTaskModes, ChassisGyroCompensationHoldsGimbalHeading) {
-    // 底盘陀螺仪测得逆时针 2 rad/s: 云台目标每步反向扣 2×57.3×0.005 ≈ 0.573°
-    InsData ins{};
-    ins.gyro[2] = CHASSIS_GYRO_Z_DIR * 2.0f;
-    ins_topic.Publish(ins);
-    const float before = Gimbal().yaw;
-    PublishRcAndStep(MakeRc(SwitchPos::UP));
-    EXPECT_NEAR(Gimbal().yaw,
-                before - YAW_ENCODER_DIR * 2.0f * math::RAD_2_DEGREE * 0.005f, 1e-3f);
+TEST(RobotTaskModes, ChassisCmdCarriesStickAndSmallYaw) {
+    // 小 Yaw 相对角与闭环状态原样转给底盘 (双板时经 comm_task 送到底盘板)
+    GimbalFeedData feed{};
+    feed.small_yaw_rel = 12.5f;
+    feed.yaw_online    = true;
+    gimbal_feed_topic.Publish(feed);
+
+    auto rc = MakeRc(SwitchPos::UP);
+    rc.ch_l_y = 660;   // 满杆前推
+    rc.ch_l_x = 660;   // 满杆右推 → 底盘 y 左正, 取负
+    PublishRcAndStep(rc);
     EXPECT_EQ(Chassis().mode, ChassisMode::FOLLOW_GIMBAL_YAW);
-    ins.gyro[2] = 0.0f;
-    ins_topic.Publish(ins);
+    EXPECT_NEAR(Chassis().vx, CHASSIS_RC_MAX_V, 1e-4f);
+    EXPECT_NEAR(Chassis().vy, -CHASSIS_RC_MAX_V, 1e-4f);
+    EXPECT_NEAR(Chassis().small_yaw_rel, 12.5f, 1e-4f);
+    EXPECT_TRUE(Chassis().small_yaw_online);
 
     // 左拨杆上 = 小陀螺, 优先于跟随
     PublishRcAndStep(MakeRc(SwitchPos::UP, SwitchPos::UP));
     EXPECT_EQ(Chassis().mode, ChassisMode::ROTATE);
+
+    // 摇杆死区内为 0
+    rc.ch_l_y = CHASSIS_RC_DEADBAND - 1;
+    rc.ch_l_x = 0;
+    PublishRcAndStep(rc);
+    EXPECT_EQ(Chassis().vx, 0.0f);
+
+    feed.yaw_online = false;
+    gimbal_feed_topic.Publish(feed);
+    PublishRcAndStep(MakeRc(SwitchPos::MID));
+    EXPECT_FALSE(Chassis().small_yaw_online);
+    feed.yaw_online = true;
+    gimbal_feed_topic.Publish(feed);
+}
+
+TEST(RobotTaskModes, Pitch1PositionFollowsLeftSwitch) {
+    // 工作时默认抬起; 左拨杆下 = 放下; 卸力 = 收起
+    PublishRcAndStep(MakeRc(SwitchPos::MID, SwitchPos::MID));
+    EXPECT_EQ(Gimbal().pitch1, Pitch1Pos::RAISED);
+    PublishRcAndStep(MakeRc(SwitchPos::MID, SwitchPos::UP));
+    EXPECT_EQ(Gimbal().pitch1, Pitch1Pos::RAISED);
+    PublishRcAndStep(MakeRc(SwitchPos::UP, SwitchPos::DOWN));
+    EXPECT_EQ(Gimbal().pitch1, Pitch1Pos::LOWERED);
+    PublishRcAndStep(MakeRc(SwitchPos::DOWN, SwitchPos::DOWN));
+    EXPECT_EQ(Gimbal().pitch1, Pitch1Pos::STOW);
+
+    g_remote_online = false;
+    PublishRcAndStep(MakeRc(SwitchPos::MID, SwitchPos::DOWN));
+    EXPECT_EQ(Gimbal().pitch1, Pitch1Pos::STOW);
+    g_remote_online = true;
 }
 
 TEST(RobotTaskModes, DialControlsLoader) {

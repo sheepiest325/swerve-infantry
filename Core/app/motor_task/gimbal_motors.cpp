@@ -1,47 +1,71 @@
 #include "gimbal_motors.hpp"
 #include "robot_def.hpp"
 #include "robot_topics.hpp"
+#include "math.hpp"
+#include "swerve_kinematics.hpp"
 
 #include <cmath>
 
+namespace {
+
+DmDriverConfig MitConfig(CAN_HandleTypeDef* can, uint32_t tx_id, uint32_t rx_id,
+                         float p_max, float v_max, float t_max) {
+    DmDriverConfig cfg{};
+    cfg.can_handle = can;
+    cfg.tx_id      = tx_id;
+    cfg.rx_id      = rx_id;
+    cfg.cmd_id     = tx_id;  // MIT 模式使能帧发到 CAN_ID
+    cfg.mode       = DmControlMode::MIT;
+    cfg.p_max      = p_max;
+    cfg.v_max      = v_max;
+    cfg.t_max      = t_max;
+    return cfg;
+}
+
+float Pitch1Target(Pitch1Pos pos) {
+    switch (pos) {
+    case Pitch1Pos::RAISED:  return PITCH1_RAISED_RAD;
+    case Pitch1Pos::LOWERED: return PITCH1_LOWERED_RAD;
+    case Pitch1Pos::STOW:
+    default:                 return PITCH1_STOW_RAD;
+    }
+}
+
+} // namespace
+
 void GimbalMotors::Init() {
-    // 订阅 Topic
     cmd_reader_ = gimbal_cmd_topic.Subscribe();
     ins_reader_ = ins_topic.Subscribe();
 
-    // 大 Yaw DM4310 — MIT 纯力矩, 角度→速度级联, 反馈用电机多圈角度/速度 (不覆盖)
+    // 小 Yaw DM4310 — MIT 纯力矩, 反馈 IMU 多圈 yaw + gyro z
     {
         CascadePidConfig cfg{};
         cfg.loop_mode = loop_mode::ANGLE_SPEED;
         cfg.angle_pid = {
-            .kp      = YAW_ANGLE_KP,
-            .ki      = YAW_ANGLE_KI,
-            .kd      = YAW_ANGLE_KD,
-            .max_out = YAW_ANGLE_MAX_OUT,
+            .kp      = SMALL_YAW_ANGLE_KP,
+            .ki      = SMALL_YAW_ANGLE_KI,
+            .kd      = SMALL_YAW_ANGLE_KD,
+            .max_out = SMALL_YAW_ANGLE_MAX_OUT,
         };
         cfg.speed_pid = {
-            .kp            = YAW_SPEED_KP,
-            .ki            = YAW_SPEED_KI,
-            .kd            = YAW_SPEED_KD,
-            .max_out       = YAW_SPEED_MAX_OUT,
-            .improve_flags = pid::INTEGRAL_LIMIT,
-            .integral_limit = YAW_SPEED_INTEGRAL_LIMIT,
+            .kp             = SMALL_YAW_SPEED_KP,
+            .ki             = SMALL_YAW_SPEED_KI,
+            .kd             = SMALL_YAW_SPEED_KD,
+            .max_out        = SMALL_YAW_SPEED_MAX_OUT,
+            .improve_flags  = pid::INTEGRAL_LIMIT,
+            .integral_limit = SMALL_YAW_SPEED_INTEGRAL_LIMIT,
         };
+        cfg.feedback_override.angle_fb = &ins_cache_.yaw_total;
+        cfg.feedback_override.speed_fb = &yaw_rate_dps_;
 
-        DmDriverConfig drv_cfg{};
-        drv_cfg.can_handle = &YAW_CAN_HANDLE;
-        drv_cfg.tx_id      = YAW_DM_TX_ID;
-        drv_cfg.rx_id      = YAW_DM_MST_ID;
-        drv_cfg.cmd_id     = YAW_DM_CMD_ID;
-        drv_cfg.mode       = DmControlMode::MIT;
-        drv_cfg.p_max      = YAW_DM_P_MAX;
-        drv_cfg.v_max      = YAW_DM_V_MAX;
-        drv_cfg.t_max      = YAW_DM_T_MAX;
-
-        yaw_ = new YawM(drv_cfg, cfg);
+        small_yaw_ = new DmM(MitConfig(&SMALL_YAW_CAN_HANDLE,
+                                       SMALL_YAW_DM_TX_ID, SMALL_YAW_DM_MST_ID,
+                                       SMALL_YAW_DM_P_MAX, SMALL_YAW_DM_V_MAX,
+                                       SMALL_YAW_DM_T_MAX),
+                             cfg);
     }
 
-    // Pitch GM6020 — 角度→速度级联, 使用 IMU 反馈
+    // 二级 Pitch DM4310 — MIT 纯力矩, 反馈 IMU euler[1] + 低通 gyro[0]
     {
         CascadePidConfig cfg{};
         cfg.loop_mode = loop_mode::ANGLE_SPEED;
@@ -52,79 +76,103 @@ void GimbalMotors::Init() {
             .max_out = PITCH_ANGLE_MAX_OUT,
         };
         cfg.speed_pid = {
-            .kp            = PITCH_SPEED_KP,
-            .ki            = PITCH_SPEED_KI,
-            .kd            = PITCH_SPEED_KD,
-            .max_out       = PITCH_SPEED_MAX_OUT,
-            .improve_flags = pid::INTEGRAL_LIMIT,
+            .kp             = PITCH_SPEED_KP,
+            .ki             = PITCH_SPEED_KI,
+            .kd             = PITCH_SPEED_KD,
+            .max_out        = PITCH_SPEED_MAX_OUT,
+            .improve_flags  = pid::INTEGRAL_LIMIT,
             .integral_limit = PITCH_SPEED_INTEGRAL_LIMIT,
         };
-        // IMU 反馈覆盖: 角度用 euler[1] (pitch), 角速度用 gyro[1] (y 轴)
         cfg.feedback_override.angle_fb = &ins_cache_.euler[1];
-        cfg.feedback_override.speed_fb = &ins_cache_.gyro[1];
+        cfg.feedback_override.speed_fb = &pitch_rate_dps_;
 
-        DjiDriverConfig drv_cfg{};
-        drv_cfg.motor_type = DjiMotorType::GM6020;
+        pitch_ = new DmM(MitConfig(&PITCH_CAN_HANDLE, PITCH_DM_TX_ID, PITCH_DM_MST_ID,
+                                   PITCH_DM_P_MAX, PITCH_DM_V_MAX, PITCH_DM_T_MAX),
+                         cfg);
+    }
+
+    // 一级 Pitch DM4310 — 位置速度模式, 使能/控制帧都发到 0x100+CAN_ID
+    {
+        DmDriverConfig drv_cfg{};
         drv_cfg.can_handle = &PITCH_CAN_HANDLE;
-        drv_cfg.motor_id   = PITCH_MOTOR_ID;
+        drv_cfg.tx_id      = PITCH1_DM_TX_ID;
+        drv_cfg.rx_id      = PITCH1_DM_MST_ID;
+        drv_cfg.cmd_id     = PITCH1_DM_TX_ID;
+        drv_cfg.mode       = DmControlMode::POSITION_VELOCITY;
+        drv_cfg.p_max      = PITCH1_DM_P_MAX;
+        drv_cfg.v_max      = PITCH1_DM_V_MAX;
+        drv_cfg.t_max      = PITCH1_DM_T_MAX;
+        pitch1_ = new DmDriver(drv_cfg);
 
-        pitch_ = new PitchM(drv_cfg, cfg);
+        // 构造函数已发使能; 未标定时立即失能, want_enable_ 置 false 后 MaintainAll 不再重使能
+        if (!PITCH1_CALIBRATED)
+            pitch1_->SendModeCmd(DmModeCmd::RESET_MODE);
     }
 }
 
 void GimbalMotors::Tick(float dt) {
-    // 1. 读最新 IMU + 命令
     ins_reader_->Read(ins_cache_);
     cmd_reader_->Read(cmd_cache_);
 
-    // 2. 大 Yaw 在线判定: 首帧反馈前 total_angle 为 0, 掉线时反馈冻结,
-    //    两种情况下闭环都会把云台甩向错误角度, 一律按卸力处理
-    if (yaw_->IsOnline()) {
-        if (yaw_online_ticks_ < YAW_ONLINE_HOLD_TICKS) ++yaw_online_ticks_;
-    } else {
-        yaw_online_ticks_ = 0;
-    }
-    const bool yaw_ready = (yaw_online_ticks_ >= YAW_ONLINE_HOLD_TICKS);
+    yaw_rate_dps_   = ins_cache_.gyro[2] * math::RAD_2_DEGREE;
+    pitch_rate_dps_ = math::LowPassFilter(pitch_rate_dps_,
+                                          ins_cache_.gyro[0] * math::RAD_2_DEGREE,
+                                          PITCH_GYRO_LPF_COEF);
 
-    // 3. 模式处理
-    // 大 Yaw 失能时仍保持 DM 使能, 由 Update 下发 MIT 零力矩 (等效卸力)
-    const bool active   = (cmd_cache_.mode != GimbalMode::ZERO_FORCE);
-    const bool yaw_on   = active && yaw_ready;
-    const bool yaw_edge = yaw_on && !(last_mode_ != GimbalMode::ZERO_FORCE && yaw_was_ready_);
+    const bool active = (cmd_cache_.mode != GimbalMode::ZERO_FORCE);
+
+    // ---- 小 Yaw ----
+    // 失能时保持 DM 使能, 下发 MIT 零力矩 (等效卸力)
+    // 保持计数每拍都要跑 (写在 && 左侧), 卸力期间上线的电机才能在上力时立即接管
+    const bool yaw_on = yaw_hold_.Update(small_yaw_->IsOnline()) && active;
     if (yaw_on) {
-        if (yaw_edge) {
+        if (!yaw_on_) {
             // 上力边沿 (模式或在线) 清积分, 防止残留积分让云台突跳
-            yaw_->GetController().AnglePid().Reset();
-            yaw_->GetController().SpeedPid().Reset();
+            small_yaw_->GetController().AnglePid().Reset();
+            small_yaw_->GetController().SpeedPid().Reset();
         }
-        yaw_->Enable();
-        yaw_->SetRef(cmd_cache_.yaw);
+        small_yaw_->Enable();
+        small_yaw_->SetRef(cmd_cache_.yaw);
     } else {
-        yaw_->Disable();
+        small_yaw_->Disable();
     }
-    if (active) {
+    yaw_on_ = yaw_on;
+    // 方向系数在 PID 之后乘: PID 在 IMU 坐标系里算, 电机力矩方向由安装决定
+    small_yaw_->ApplyOutput(SMALL_YAW_MOTOR_DIR * small_yaw_->ComputeOutput(dt));
+
+    // ---- 二级 Pitch ----
+    const bool pitch_on = pitch_hold_.Update(pitch_->IsOnline()) && active;
+    if (pitch_on) {
+        if (!pitch_on_) {
+            pitch_->GetController().AnglePid().Reset();
+            pitch_->GetController().SpeedPid().Reset();
+        }
+        CascadeRef ref{};
+        ref.target      = cmd_cache_.pitch;
+        ref.feedforward = PITCH_GRAVITY_FF *
+                          std::cos(ins_cache_.euler[1] * math::DEGREE_2_RAD);
         pitch_->Enable();
-        pitch_->SetRef(cmd_cache_.pitch);
+        pitch_->SetRef(ref);
     } else {
         pitch_->Disable();
     }
-    last_mode_     = cmd_cache_.mode;
-    yaw_was_ready_ = yaw_ready;
+    pitch_on_ = pitch_on;
+    pitch_->ApplyOutput(PITCH_MOTOR_DIR * pitch_->ComputeOutput(dt));
 
-    // 4. 更新 PID (disabled 时 Update 内部写零)
-    yaw_->Update(dt);
-    pitch_->Update(dt);
+    // ---- 一级 Pitch ----
+    // 每拍都发位置帧: 达妙通讯丢失保护会在收不到指令时退出使能 (手册 P9)
+    pitch1_->TickOffline();
+    if (PITCH1_CALIBRATED) {
+        const Pitch1Pos pos = active ? cmd_cache_.pitch1 : Pitch1Pos::STOW;
+        pitch1_->SetPosVelOutput(Pitch1Target(pos), PITCH1_SPEED);
+    }
 
-    // 5. 发布反馈 (gimbal_feed_topic 的唯一写者)
-    // yaw 目标与反馈同在电机多圈角度系, robot_task 上力时据此同步目标
-    const float yaw_total = yaw_->Measure().total_angle;
-    float yaw_single = std::fmod(yaw_total, 360.0f);
-    if (yaw_single < 0) yaw_single += 360.0f;
-
+    // ---- 反馈 (gimbal_feed_topic 的唯一写者) ----
     GimbalFeedData feed{};
-    feed.yaw_total        = yaw_total;
-    feed.yaw_single_round = yaw_single;
-    feed.pitch            = ins_cache_.euler[1];
-    feed.yaw_online       = yaw_on;  // 在线且闭环中; 卸力时底盘不得跟随
+    feed.yaw_total     = ins_cache_.yaw_total;
+    feed.pitch         = ins_cache_.euler[1];
+    feed.small_yaw_rel = swerve::NormalizeDeg(
+        SMALL_YAW_ENCODER_DIR * (small_yaw_->Measure().total_angle - SMALL_YAW_ZERO_DEG));
+    feed.yaw_online    = yaw_on;  // 在线且闭环中; 卸力时大 Yaw 与底盘不得跟随
     gimbal_feed_topic.Publish(feed);
 }

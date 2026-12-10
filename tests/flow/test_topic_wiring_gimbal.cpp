@@ -5,13 +5,16 @@
 #include "motor_task.hpp"
 #include "robot_def.hpp"
 #include "robot_topics.hpp"
+#include "mit_codec.hpp"
+#include "dm_driver.hpp"
 #include "sal_dwt.h"
 #include "fake_sal_test_api.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 
-// GIMBAL_BOARD 构建 (CMake 注入): motor_task 跑云台 + 发射
+// GIMBAL_BOARD 构建 (CMake 注入): motor_task 跑云台 (小 Yaw + 两级 Pitch) + 发射
 #if !defined(GIMBAL_BOARD)
 #error "test_topic_wiring_gimbal must be built with -DGIMBAL_BOARD"
 #endif
@@ -32,6 +35,13 @@ int16_t LastOutput(CAN_HandleTypeDef* handle, uint32_t std_id, uint8_t byte_offs
     return 0;
 }
 
+// 达妙特殊帧 (使能/失能/清错): 前 7 字节 0xFF
+bool IsModeFrame(const test::CanFrame& f) {
+    for (int i = 0; i < 7; ++i)
+        if (f.data[i] != 0xFF) return false;
+    return true;
+}
+
 // 拨弹盘 DM 速度帧 (4 字节 float rad/s)
 float LastLoaderVel() {
     for (auto it = test::SentCanFrames().rbegin();
@@ -47,18 +57,160 @@ float LastLoaderVel() {
     return 0;
 }
 
+// 最近一帧 MIT 控制帧中的力矩 (N·m), 跳过特殊帧
+float LastMitTorque(CAN_HandleTypeDef* handle, uint32_t tx_id, float t_max) {
+    for (auto it = test::SentCanFrames().rbegin();
+         it != test::SentCanFrames().rend(); ++it) {
+        if (it->handle != handle || it->std_id != tx_id || IsModeFrame(*it)) continue;
+        const uint16_t t = static_cast<uint16_t>(((it->data[6] & 0x0F) << 8) | it->data[7]);
+        return mit_codec::UintToFloat(t, -t_max, t_max, 12);
+    }
+    ADD_FAILURE() << "no MIT frame std_id=0x" << std::hex << tx_id;
+    return 0;
+}
+float SmallYawTorque() {
+    return LastMitTorque(&SMALL_YAW_CAN_HANDLE, SMALL_YAW_DM_TX_ID, SMALL_YAW_DM_T_MAX);
+}
+float PitchTorque() {
+    return LastMitTorque(&PITCH_CAN_HANDLE, PITCH_DM_TX_ID, PITCH_DM_T_MAX);
+}
+constexpr float TORQUE_LSB = 2.0f * SMALL_YAW_DM_T_MAX / 4095.0f;
+static_assert(SMALL_YAW_DM_T_MAX == PITCH_DM_T_MAX, "TORQUE_LSB 两轴共用");
+
+// 注入 DM 反馈 (MIT 帧格式): 位置 deg, 速度/力矩 0
+void InjectDmFeedback(CAN_HandleTypeDef* handle, uint32_t can_id, uint32_t mst_id,
+                      float p_max, float v_max, float t_max, float deg) {
+    const uint16_t p = mit_codec::FloatToUint(deg * 0.01745329252f, -p_max, p_max, 16);
+    const uint16_t v = mit_codec::FloatToUint(0.0f, -v_max, v_max, 12);
+    const uint16_t t = mit_codec::FloatToUint(0.0f, -t_max, t_max, 12);
+    const uint8_t frame[8] = {
+        static_cast<uint8_t>(can_id & 0x0F),
+        static_cast<uint8_t>(p >> 8), static_cast<uint8_t>(p & 0xFF),
+        static_cast<uint8_t>(v >> 4),
+        static_cast<uint8_t>(((v & 0x0F) << 4) | (t >> 8)),
+        static_cast<uint8_t>(t & 0xFF), 0, 0};
+    test::InjectCanRx(handle, mst_id, frame);
+}
+void InjectSmallYaw(float deg) {
+    InjectDmFeedback(&SMALL_YAW_CAN_HANDLE, SMALL_YAW_DM_CAN_ID, SMALL_YAW_DM_MST_ID,
+                     SMALL_YAW_DM_P_MAX, SMALL_YAW_DM_V_MAX, SMALL_YAW_DM_T_MAX, deg);
+}
+void InjectPitch() {
+    InjectDmFeedback(&PITCH_CAN_HANDLE, PITCH_DM_CAN_ID, PITCH_DM_MST_ID,
+                     PITCH_DM_P_MAX, PITCH_DM_V_MAX, PITCH_DM_T_MAX, 0.0f);
+}
+
 void StepMotorTask() {
     test::AdvanceTimeMs(1);
     test::StepTask("motor");
 }
 
+// 每拍注入两个 MIT 轴的反馈 (保持在线) 后步进
+void StepOnline(int n, float small_yaw_deg = 0.0f) {
+    for (int i = 0; i < n; ++i) {
+        InjectSmallYaw(small_yaw_deg);
+        InjectPitch();
+        StepMotorTask();
+    }
+}
+
+GimbalCmdData MakeGyroCmd(float yaw, float pitch) {
+    GimbalCmdData cmd{};
+    cmd.mode   = GimbalMode::GYRO_MODE;
+    cmd.yaw    = yaw;
+    cmd.pitch  = pitch;
+    cmd.pitch1 = Pitch1Pos::RAISED;
+    return cmd;
+}
+
 TEST(TopicWiringGimbal, MotorTaskRegistersAndInits) {
     DwtInstance::DwtInit(168);
-    MotorTaskStart();  // GIMBAL_BOARD: 云台 (大 Yaw DM4310 + Pitch) + 发射, CAN ID 无冲突
+    MotorTaskStart();  // GIMBAL_BOARD: 小 Yaw / 两级 Pitch + 发射, CAN ID 无冲突
     bool has_motor = false;
     for (auto& t : test::TaskRegistry()) has_motor |= (t.name == "motor");
     ASSERT_TRUE(has_motor);
     test::RunTaskInit("motor");
+}
+
+TEST(TopicWiringGimbal, Pitch1UncalibratedIsDisabledAndSilent) {
+    // PITCH1_CALIBRATED = false: 构造时已发失能帧 (FF..FD), 之后不得发任何位置帧
+    static_assert(!PITCH1_CALIBRATED, "标定后改为测位置帧内容");
+    test::ResetFakeRecords();
+    gimbal_cmd_topic.Publish(MakeGyroCmd(0.0f, 0.0f));
+    StepOnline(5);
+    for (const auto& f : test::SentCanFrames()) {
+        if (f.handle == &PITCH_CAN_HANDLE && f.std_id == PITCH1_DM_TX_ID)
+            EXPECT_TRUE(IsModeFrame(f)) << "uncalibrated pitch1 sent a position frame";
+    }
+}
+
+TEST(TopicWiringGimbal, SmallYawOfflineStaysZeroTorque) {
+    // 小 Yaw 从未上线 (只注入 Pitch): GYRO 命令也不得出力, feed 报离线
+    auto* feed_reader = gimbal_feed_topic.Subscribe();
+    // 等前一用例注入的反馈超时离线
+    for (int i = 0; i < 2 * DmDriver::OFFLINE_THRESHOLD; ++i) StepMotorTask();
+    test::ResetFakeRecords();
+    gimbal_cmd_topic.Publish(MakeGyroCmd(10.0f, 0.0f));
+    StepMotorTask();
+    EXPECT_NEAR(SmallYawTorque(), 0.0f, TORQUE_LSB);
+    GimbalFeedData feed{};
+    ASSERT_TRUE(feed_reader->Read(feed));
+    EXPECT_FALSE(feed.yaw_online);
+}
+
+TEST(TopicWiringGimbal, SmallYawAndPitchDriveTowardImuTarget) {
+    auto* feed_reader = gimbal_feed_topic.Subscribe();
+    InsData ins{};  // yaw_total 0, pitch 0
+    ins_topic.Publish(ins);
+    gimbal_cmd_topic.Publish(MakeGyroCmd(10.0f, 5.0f));
+
+    // 刚上线的保持期内零力矩
+    test::ResetFakeRecords();
+    StepOnline(1);
+    EXPECT_NEAR(SmallYawTorque(), 0.0f, TORQUE_LSB);
+
+    StepOnline(30);
+    GimbalFeedData feed{};
+    ASSERT_TRUE(feed_reader->Read(feed));
+    EXPECT_TRUE(feed.yaw_online);
+
+    test::ResetFakeRecords();
+    StepOnline(1);
+    // 目标在 IMU 正方向: 力矩 × 方向系数为正
+    EXPECT_GT(SMALL_YAW_MOTOR_DIR * SmallYawTorque(), TORQUE_LSB);
+    EXPECT_GT(PITCH_MOTOR_DIR * PitchTorque(), TORQUE_LSB);
+}
+
+TEST(TopicWiringGimbal, PitchGravityFeedforwardAtTarget) {
+    // 误差为 0 时只剩重力前馈 PITCH_GRAVITY_FF × cos(0)
+    InsData ins{};
+    ins_topic.Publish(ins);
+    // 先卸力一拍, 上力边沿清掉上一用例积累的速度环积分
+    gimbal_cmd_topic.Publish(GimbalCmdData{});
+    StepOnline(1);
+    gimbal_cmd_topic.Publish(MakeGyroCmd(0.0f, 0.0f));
+    StepOnline(50);
+    test::ResetFakeRecords();
+    StepOnline(1);
+    EXPECT_NEAR(PITCH_MOTOR_DIR * PitchTorque(), PITCH_GRAVITY_FF, 3 * TORQUE_LSB);
+}
+
+TEST(TopicWiringGimbal, FeedReportsSmallYawEncoderRel) {
+    // 小 Yaw 编码器在中位逆时针 20° 处
+    auto* feed_reader = gimbal_feed_topic.Subscribe();
+    StepOnline(1, SMALL_YAW_ZERO_DEG + SMALL_YAW_ENCODER_DIR * 20.0f);
+    GimbalFeedData feed{};
+    ASSERT_TRUE(feed_reader->Read(feed));
+    EXPECT_NEAR(feed.small_yaw_rel, 20.0f, 0.05f);
+}
+
+TEST(TopicWiringGimbal, ZeroForceSendsZeroTorque) {
+    test::ResetFakeRecords();
+    GimbalCmdData cmd{};
+    gimbal_cmd_topic.Publish(cmd);
+    StepOnline(1);
+    EXPECT_NEAR(SmallYawTorque(), 0.0f, TORQUE_LSB);
+    EXPECT_NEAR(PitchTorque(), 0.0f, TORQUE_LSB);
 }
 
 TEST(TopicWiringGimbal, ShootCmdDrivesFrictionAndLoader) {

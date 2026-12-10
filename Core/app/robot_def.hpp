@@ -75,12 +75,16 @@ inline constexpr float IMU_PRE_G_NORM           = 9.8909f;
 #endif
 
 // ======================== 云台 ========================
+// 双板: 云台板 C 板装在小 Yaw 上 (IMU + 遥控接收机), 跑小 Yaw + 两级 Pitch + 发射;
+//       底盘板跑底盘 + 大 Yaw, 大 Yaw 用编码器跟随小 Yaw 相对角
 
 inline constexpr uint16_t YAW_CHASSIS_ALIGN_ECD     = 2711;   // TODO: 实测标定
 inline constexpr bool     YAW_ECD_GREATER_THAN_4096  = false;
-inline constexpr uint16_t PITCH_HORIZON_ECD          = 3412;   // TODO: 实测标定
-inline constexpr float    PITCH_MAX_ANGLE            = 25.0f;  // TODO: 实测
-inline constexpr float    PITCH_MIN_ANGLE            = -20.0f;
+
+// 二级 Pitch 目标限位 (deg, IMU pitch), 初值取自 Steer-Omni 云台工程 Pitch_limit() 的 ±45°
+// TODO: 新云台实测机械限位后修改
+inline constexpr float    PITCH_MAX_ANGLE            = 45.0f;
+inline constexpr float    PITCH_MIN_ANGLE            = -45.0f;
 
 // ======================== 底盘 ========================
 
@@ -134,8 +138,9 @@ inline constexpr float LOADER_BURST_SPEED      = 720.0f;
 
 #define CHASSIS_CAN_HANDLE  hcan1
 #define STEER_CAN_HANDLE    hcan2
-#define YAW_CAN_HANDLE      hcan2   // 大 Yaw DM4310
-#define PITCH_CAN_HANDLE    hcan1
+#define YAW_CAN_HANDLE      hcan2   // 大 Yaw DM4310 (底盘板)
+#define SMALL_YAW_CAN_HANDLE hcan2  // 小 Yaw DM4310 (云台板)
+#define PITCH_CAN_HANDLE    hcan2   // 一级 / 二级 Pitch DM4310 (云台板)
 #define FRICTION_CAN_HANDLE hcan2
 #define LOADER_CAN_HANDLE   hcan2
 
@@ -183,12 +188,10 @@ inline constexpr uint8_t STEER_RB_MOTOR_ID = 4;
 
 // ======================== 云台电机 PID ========================
 
-// 大 Yaw DM4310 — MIT 纯力矩: 主控跑角度→速度串级, 输出力矩 (N·m)
-// 反馈用电机自身多圈角度 / 速度 (不用 IMU)
-// 初值由 Steer-Omni 云台工程 (1 kHz 增量式, rad/s) 换算到本框架 (deg, deg/s, 含 dt):
-//   角度 kp 0.6 rad/s/deg → ×57.3; kd 0.1/tick → ×0.001×57.3; 限幅 4 rad/s → 229 deg/s
-//   速度 kp 0.8 N·m/(rad/s) → ÷57.3; ki 0.0003/tick → ÷0.001÷57.3; 限幅 4 N·m, 积分 0.5 N·m
-// TODO: 原工程反馈是 IMU, 换编码器后需重新整定
+// 大 Yaw DM4310 (底盘板) — MIT 纯力矩: 主控跑角度→速度串级, 输出力矩 (N·m)
+// 反馈用电机自身多圈角度 / 速度 (不用 IMU); 目标 = 当前角 + 小 Yaw 相对角 (把小 Yaw 拉回中位)
+// 初值与小 Yaw 相同 (同一来源换算, 见下方 SMALL_YAW_*)
+// TODO: 原工程反馈是 IMU, 换编码器跟随小 Yaw 后需重新整定
 inline constexpr float YAW_ANGLE_KP              = 34.38f;
 inline constexpr float YAW_ANGLE_KI              = 0.0f;
 inline constexpr float YAW_ANGLE_KD              = 0.00573f;
@@ -207,39 +210,80 @@ inline constexpr float YAW_ZERO_DEG              = 157.62f;
 // 2026-12-09 实测: 手动逆时针转 ~90°, total_angle -109.8 → -199.6, 故 -1
 inline constexpr float YAW_ENCODER_DIR           = -1.0f;
 
+// 小 Yaw DM4310 (云台板) — MIT 纯力矩, 角度→速度串级, 反馈用 IMU (yaw_total / gyro[2], 俯视逆时针正)
+// 初值由 Steer-Omni 云台工程 GIMBAL_TASK.h 的 YAW_4310_* (1 kHz, 角度 deg, 速度 rad/s)
+// 换算到本框架 (deg, deg/s, PID 含 dt):
+//   角度 kp 0.6 rad/s/deg → ×57.3; kd 0.1/tick → ×0.001×57.3; 限幅 4 rad/s → 229 deg/s
+//   速度 kp 0.8 N·m/(rad/s) → ÷57.3; ki 0.0003/tick → ÷0.001÷57.3; 限幅 4 N·m, 积分 0.5 N·m
+inline constexpr float SMALL_YAW_ANGLE_KP        = 34.38f;
+inline constexpr float SMALL_YAW_ANGLE_KI        = 0.0f;
+inline constexpr float SMALL_YAW_ANGLE_KD        = 0.00573f;
+inline constexpr float SMALL_YAW_ANGLE_MAX_OUT   = 229.2f;   // deg/s
+
+inline constexpr float SMALL_YAW_SPEED_KP        = 0.01396f;
+inline constexpr float SMALL_YAW_SPEED_KI        = 0.005236f;
+inline constexpr float SMALL_YAW_SPEED_KD        = 0.0f;
+inline constexpr float SMALL_YAW_SPEED_MAX_OUT   = 4.0f;     // N·m
+inline constexpr float SMALL_YAW_SPEED_INTEGRAL_LIMIT = 0.5f; // N·m
+
+// 小 Yaw MIT 力矩方向: 正力矩使小 Yaw 俯视逆时针转为 +1, 否则 -1
+// TODO: 实测 (架空, 小力矩点动确认后再上闭环; 符号错会正反馈甩到限位)
+inline constexpr float SMALL_YAW_MOTOR_DIR       = 1.0f;
+// 小 Yaw 中位: 小 Yaw 正对大 Yaw 前方时的电机角 total_angle (deg), 4310 双编码器上电绝对
+// TODO: 实测标定 (调试器读 total_angle)
+inline constexpr float SMALL_YAW_ZERO_DEG        = 0.0f;
+// 小 Yaw 编码器增大方向: +1 = 俯视逆时针, -1 = 俯视顺时针  TODO: 实测 (手动转动看 total_angle)
+inline constexpr float SMALL_YAW_ENCODER_DIR     = 1.0f;
+
+// 二级 Pitch DM4310 (云台板) — MIT 纯力矩, 角度→速度串级, 反馈用 IMU (euler[1] / gyro[0], 抬头正)
+// 初值由 Steer-Omni 云台工程 PITCH_4310P_* 换算 (方法同小 Yaw):
+//   角度 kp 0.7 → ×57.3; kd 0.01/tick → ×0.001×57.3; 限幅 5 rad/s → 286.5 deg/s
+//   速度 kp 1.1 → ÷57.3; ki 0.001/tick → ÷0.001÷57.3; 限幅 5 N·m, 积分 0.5 N·m
+inline constexpr float PITCH_ANGLE_KP            = 40.11f;
+inline constexpr float PITCH_ANGLE_KI            = 0.0f;
+inline constexpr float PITCH_ANGLE_KD            = 0.000573f;
+inline constexpr float PITCH_ANGLE_MAX_OUT       = 286.5f;   // deg/s
+
+inline constexpr float PITCH_SPEED_KP            = 0.019197f;
+inline constexpr float PITCH_SPEED_KI            = 0.017453f;
+inline constexpr float PITCH_SPEED_KD            = 0.0f;
+inline constexpr float PITCH_SPEED_MAX_OUT       = 5.0f;     // N·m
+inline constexpr float PITCH_SPEED_INTEGRAL_LIMIT = 0.5f;    // N·m
+
+// 速度环反馈 (gyro[0]) 一阶低通, 新样本权重 (math::LowPassFilter 的 coef);
+// 原工程 alpha=0.03 为旧值权重 → coef = 1 - 0.03
+inline constexpr float PITCH_GYRO_LPF_COEF       = 0.97f;
+// 重力前馈幅值 (N·m), 前馈 = PITCH_GRAVITY_FF × cos(pitch), 正值 = 抬头方向
+// 原工程 0.3 N·m (重心在转轴前, 需抬头力矩); TODO: 新云台实测符号与大小
+//   (闭环稳定后看水平时速度环积分输出)
+inline constexpr float PITCH_GRAVITY_FF          = 0.3f;
+// 二级 Pitch MIT 力矩方向: 正力矩使枪口抬头 (IMU pitch 增大) 为 +1, 否则 -1  TODO: 实测 (同小 Yaw)
+inline constexpr float PITCH_MOTOR_DIR           = 1.0f;
+
+// 一级 Pitch DM4310 (云台板) — 位置速度模式, 电机内部闭环, 主控只给绝对位置 + 限速
+// 位置为电机反馈 position (rad, 输出轴单圈绝对, 调试器读 DmMeasure().position)
+// 未标定前保持 false: 构造后立即失能且不发位置帧, 防止转到占位值撞机构
+// TODO: 实测三个位置后改 true
+inline constexpr bool  PITCH1_CALIBRATED         = false;
+inline constexpr float PITCH1_STOW_RAD           = 0.0f;     // 收起 (失能 / 遥控离线)  TODO: 实测
+inline constexpr float PITCH1_RAISED_RAD         = 0.0f;     // 抬起 (正常工作, 左拨杆中/上)  TODO: 实测
+inline constexpr float PITCH1_LOWERED_RAD        = 0.0f;     // 放下 (左拨杆下)  TODO: 实测
+// 梯形加减速匀速段速度 (rad/s), 原工程 Pitch_4340_Spd = 3.0
+inline constexpr float PITCH1_SPEED              = 3.0f;
+
 // ======================== 底盘跟随 (右拨杆上位) ========================
 // 云台相对车头夹角 (deg, 逆时针正) → 底盘 wz (rad/s, 逆时针正)
-// 云台目标用底盘陀螺仪 (ONE_BOARD 的 C 板装在底盘上) 扣除底盘实际转角 (robot_task)
+// 夹角 = 大 Yaw 相对车头 (大 Yaw 编码器) + 小 Yaw 相对大 Yaw (小 Yaw 编码器, 双板通信传来)
 inline constexpr float CHASSIS_FOLLOW_KP         = 0.05f;    // rad/s / deg  TODO: 实测整定
 inline constexpr float CHASSIS_FOLLOW_KI         = 0.0f;
 inline constexpr float CHASSIS_FOLLOW_KD         = 0.0f;
 inline constexpr float CHASSIS_FOLLOW_MAX_WZ     = 3.0f;     // rad/s
 inline constexpr float CHASSIS_FOLLOW_DEADBAND   = 1.0f;     // deg
 
-// C 板陀螺仪 z 轴方向: 底盘俯视逆时针转时 gyro[2] (rad/s) 的符号
-// 2026-12-09 实测: 小陀螺 wz=+3 时 gyro[2]≈-3.65, 故 -1
-inline constexpr float CHASSIS_GYRO_Z_DIR        = -1.0f;
-
 // ======================== 小陀螺 (左拨杆上位) ========================
 inline constexpr float CHASSIS_SPIN_WZ           = 3.0f;     // rad/s, 逆时针
 // wz 斜坡 (所有模式): 0 → 3 rad/s 约 0.4 s
 inline constexpr float CHASSIS_WZ_ACCEL          = 8.0f;     // rad/s²
-
-// Pitch GM6020 — 角度环 (外环, 输出: deg/s 速度参考, 不受电压换算影响)
-inline constexpr float PITCH_ANGLE_KP            = 6.0f;
-inline constexpr float PITCH_ANGLE_KI            = 0.0f;
-inline constexpr float PITCH_ANGLE_KD            = 0.0f;
-inline constexpr float PITCH_ANGLE_MAX_OUT       = 500.0f;
-
-// Pitch GM6020 — 速度环 (内环, 输出单位: V)
-inline constexpr float PITCH_SPEED_KP            = 0.04f;
-inline constexpr float PITCH_SPEED_KI            = 0.008f;
-inline constexpr float PITCH_SPEED_KD            = 0.0f;
-inline constexpr float PITCH_SPEED_MAX_OUT       = 24.0f;
-inline constexpr float PITCH_SPEED_INTEGRAL_LIMIT = 8.0f;
-
-// Pitch GM6020 motor_id (拨码开关)
-inline constexpr uint8_t PITCH_MOTOR_ID          = 2;
 
 // ======================== 发射电机 PID ========================
 
@@ -284,6 +328,37 @@ inline constexpr float    YAW_DM_P_MAX         = 3.14159f;  // rad
 inline constexpr float    YAW_DM_V_MAX         = 30.0f;     // rad/s
 inline constexpr float    YAW_DM_T_MAX         = 10.0f;     // N·m
 
+// ======================== 小 Yaw / 两级 Pitch DM4310 (云台板 CAN2) ========================
+// ID 为本框架分配, 达妙上位机需按下表设置 (改动时与下方常量同步):
+//   小 Yaw:    MIT 模式,      CAN_ID 0x01, MST_ID 0x11, PMAX 3.14159, VMAX 30, TMAX 10
+//   二级 Pitch: MIT 模式,      CAN_ID 0x02, MST_ID 0x12, PMAX 3.14159, VMAX 30, TMAX 10
+//   一级 Pitch: 位置速度模式, CAN_ID 0x03, MST_ID 0x13, PMAX 3.14159, VMAX 30, TMAX 10,
+//              阻尼因子设为非 0 正数 (DM-J4310-2EC 手册 P6)
+// 帧 ID (手册 P7): MIT 控制帧 = CAN_ID; 位置速度控制帧 = 0x100 + CAN_ID; 反馈帧 = MST_ID
+// 使能/失能/清错帧 ID 与该模式控制帧相同 (达妙调试助手说明书; 本工程拨盘速度模式同此用法)
+// 云台板 CAN2 已占用: 摩擦轮 0x1FF / 0x205 / 0x206, 拨盘 0x207 / 0x17
+// 单板 (ONE_BOARD) 时还有舵向 0x1FE / 0x205~0x208 与大 Yaw 0x0A / 0x1A, 均不冲突
+inline constexpr uint32_t SMALL_YAW_DM_CAN_ID  = 0x01;
+inline constexpr uint32_t SMALL_YAW_DM_MST_ID  = 0x11;
+inline constexpr uint32_t SMALL_YAW_DM_TX_ID   = SMALL_YAW_DM_CAN_ID;
+inline constexpr float    SMALL_YAW_DM_P_MAX   = 3.14159f;  // rad
+inline constexpr float    SMALL_YAW_DM_V_MAX   = 30.0f;     // rad/s
+inline constexpr float    SMALL_YAW_DM_T_MAX   = 10.0f;     // N·m
+
+inline constexpr uint32_t PITCH_DM_CAN_ID      = 0x02;      // 二级 Pitch
+inline constexpr uint32_t PITCH_DM_MST_ID      = 0x12;
+inline constexpr uint32_t PITCH_DM_TX_ID       = PITCH_DM_CAN_ID;
+inline constexpr float    PITCH_DM_P_MAX       = 3.14159f;  // rad
+inline constexpr float    PITCH_DM_V_MAX       = 30.0f;     // rad/s
+inline constexpr float    PITCH_DM_T_MAX       = 10.0f;     // N·m
+
+inline constexpr uint32_t PITCH1_DM_CAN_ID     = 0x03;      // 一级 Pitch
+inline constexpr uint32_t PITCH1_DM_MST_ID     = 0x13;
+inline constexpr uint32_t PITCH1_DM_TX_ID      = 0x100 + PITCH1_DM_CAN_ID;  // 0x103
+inline constexpr float    PITCH1_DM_P_MAX      = 3.14159f;  // rad, 仅用于解码反馈
+inline constexpr float    PITCH1_DM_V_MAX      = 30.0f;     // rad/s
+inline constexpr float    PITCH1_DM_T_MAX      = 10.0f;     // N·m
+
 // ======================== 双板通信 ========================
 
 #define COMM_CAN_HANDLE  hcan1
@@ -313,7 +388,25 @@ inline constexpr uint16_t COMM_BASE_RX_ID = COMM_CHASSIS2GIMBAL_BASE_ID;
 // #define VOFA_UART_HANDLE    huart1
 
 // ======================== IMU 安装方向 ========================
+// ins_task 在姿态解算前把 BMI088 的 gyro / acc 转到云台系 (x 右, y 前, z 上, 右手系):
+//   云台第 i 轴 = IMU_AXIS_SIGN[i] × BMI088 第 IMU_AXIS_MAP[i] 轴 (0=x, 1=y, 2=z)
+// 选 x 为 Pitch 转轴, 是因为 QuaternionEkf::ExtractEuler 的 euler[1] 是绕 x 的转角,
+// 奇异点 (euler[2] = ±90°) 落在不动的横滚轴上
+// 转换后: Yaw   = yaw_total / euler[0], 角速度 gyro[2] (俯视逆时针正)
+//         Pitch = euler[1], 角速度 gyro[0] (抬头正)
+// TODO: 云台板新布局实测. 方法: 电机不上电, 调试器看 BMI088 原始 gyro,
+//       手动绕小 Yaw 轴俯视逆时针转 → 读数变正的轴及符号填 z (MAP[2] / SIGN[2]);
+//       手动让枪口抬头 → 读数变正的轴及符号填 x (MAP[0] / SIGN[0]);
+//       y 取剩下那根轴, 符号由下方右手系 static_assert 定 (编译不过就把 SIGN[1] 取反)
+//       IMU_PRE_GYRO_OFFSET 是旧板标的, 换板后同时重标
+inline constexpr uint8_t IMU_AXIS_MAP[3]  = {0, 1, 2};
+inline constexpr float   IMU_AXIS_SIGN[3] = {1.0f, 1.0f, 1.0f};
 
-inline constexpr int8_t GYRO2GIMBAL_DIR_YAW    = 1;
-inline constexpr int8_t GYRO2GIMBAL_DIR_PITCH  = 1;
-inline constexpr int8_t GYRO2GIMBAL_DIR_ROLL   = 1;
+static_assert(IMU_AXIS_MAP[0] < 3 && IMU_AXIS_MAP[1] < 3 && IMU_AXIS_MAP[2] < 3 &&
+              IMU_AXIS_MAP[0] != IMU_AXIS_MAP[1] && IMU_AXIS_MAP[0] != IMU_AXIS_MAP[2] &&
+              IMU_AXIS_MAP[1] != IMU_AXIS_MAP[2],
+              "IMU_AXIS_MAP 必须是 0/1/2 的一个排列");
+// 映射必须是旋转 (行列式 +1): 偶排列 ×(符号积 +1) 或奇排列 ×(符号积 -1); 镜像会让姿态解算发散
+static_assert(((IMU_AXIS_MAP[1] - IMU_AXIS_MAP[0] + 3) % 3 == 1 ? 1.0f : -1.0f) *
+                  IMU_AXIS_SIGN[0] * IMU_AXIS_SIGN[1] * IMU_AXIS_SIGN[2] > 0.0f,
+              "IMU 轴映射是镜像 (左手系), 检查 IMU_AXIS_SIGN");

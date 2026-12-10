@@ -12,6 +12,12 @@
 
 static Bmi088* imu = nullptr;
 static Ins* ins = nullptr;
+
+// BMI088 板子系 → 云台系 (映射定义见 robot_def.hpp IMU_AXIS_MAP / IMU_AXIS_SIGN)
+static void ToGimbalFrame(const float in[3], float out[3]) {
+    for (int i = 0; i < 3; ++i)
+        out[i] = IMU_AXIS_SIGN[i] * in[IMU_AXIS_MAP[i]];
+}
 static DwtInstance dwt;
 static DwtInstance heat_dwt;
 static uint32_t count = 0;
@@ -67,9 +73,11 @@ void InsTaskStart() {
             Bmi088Data d;
             for (int i = 0; i < 100; ++i) {
                 imu->Acquire(d);
-                acc_sum[0] += d.acc[0];
-                acc_sum[1] += d.acc[1];
-                acc_sum[2] += d.acc[2];
+                float acc[3];
+                ToGimbalFrame(d.acc, acc);
+                acc_sum[0] += acc[0];
+                acc_sum[1] += acc[1];
+                acc_sum[2] += acc[2];
                 DwtInstance::DwtDelay(0.001f);
             }
             for (auto& a : acc_sum) a /= 100.0f;
@@ -97,7 +105,10 @@ void InsTaskStart() {
             Bmi088Data bmi_data;
             imu->Acquire(bmi_data);
 
-            ins->Update(bmi_data.gyro, bmi_data.acc, dt, bmi_data.temperature);
+            float gyro[3], acc[3];
+            ToGimbalFrame(bmi_data.gyro, gyro);
+            ToGimbalFrame(bmi_data.acc, acc);
+            ins->Update(gyro, acc, dt, bmi_data.temperature);
             ins_topic.Publish(ins->Data());
 
             if (count++ % 2 == 0)

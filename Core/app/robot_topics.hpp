@@ -43,21 +43,27 @@ enum class BulletSpeed  : uint8_t { SMALL_15, SMALL_18, SMALL_30 };
 
 // ======================== CMD → 子系统 命令 ========================
 
+/// 一级 Pitch 位置 (位置速度模式, 绝对位置见 robot_def.hpp PITCH1_*_RAD)
+enum class Pitch1Pos : uint8_t { STOW, RAISED, LOWERED };
+
 struct ChassisCmdData {
+    // 摇杆平移 (m/s): 跟随 / 小陀螺时在云台系, 不跟随时在车头系; x 前正, y 左正
     float vx             = 0;
     float vy             = 0;
-    float wz             = 0;
-    float offset_angle   = 0;
     ChassisMode mode     = ChassisMode::ZERO_FORCE;
+    // 小 Yaw 相对大 Yaw 夹角 (deg, 俯视逆时针正, ±180, 小 Yaw 编码器); small_yaw_online 为 false 时无效
+    float small_yaw_rel  = 0;
+    bool  small_yaw_online = false;  // 小 Yaw 在线且闭环中; false 时大 Yaw 卸力、底盘不跟随
     float power_limit    = 80.0f;    // 裁判系统功率上限 (W)
     float buffer_energy  = 60.0f;    // 缓冲能量 (J)
     float measured_power = 0.0f;     // 实测底盘功率 (W)
 };
 
 struct GimbalCmdData {
-    float yaw          = 0;
-    float pitch        = 0;
+    float yaw          = 0;          // 小 Yaw 目标 (deg, IMU yaw_total 坐标系)
+    float pitch        = 0;          // 二级 Pitch 目标 (deg, IMU euler[1], 抬头正)
     GimbalMode mode    = GimbalMode::ZERO_FORCE;
+    Pitch1Pos pitch1   = Pitch1Pos::STOW;
 };
 
 struct ShootCmdData {
@@ -79,10 +85,11 @@ struct ChassisFeedData {
 };
 
 struct GimbalFeedData {
-    float yaw_total        = 0;      // 大 Yaw 电机多圈角度 (deg), yaw 目标所在坐标系
-    float yaw_single_round = 0;
-    float pitch            = 0;
-    bool  yaw_online       = false;  // 大 Yaw 在线且闭环中; false 时 robot_task 目标跟随反馈, 底盘不跟随
+    float yaw_total     = 0;      // 云台 yaw (deg, IMU 多圈), yaw 目标所在坐标系
+    float pitch         = 0;      // 云台 pitch (deg, IMU euler[1], 抬头正)
+    float small_yaw_rel = 0;      // 小 Yaw 相对大 Yaw 夹角 (deg, 俯视逆时针正, ±180, 编码器)
+    bool  yaw_online    = false;  // 小 Yaw 在线且闭环中; false 时 robot_task 目标跟随反馈,
+                                  // small_yaw_rel 无效, 大 Yaw 卸力, 底盘不跟随
 };
 
 struct ShootFeedData {
@@ -101,14 +108,13 @@ static_assert(std::is_trivially_copyable_v<ShootFeedData>);
 // 按物理方向定义, 两板共用同一份代码
 #pragma pack(1)
 
-// 云台板 → 底盘板: 控制命令 + 云台姿态
+// 云台板 → 底盘板: ChassisCmdData 中底盘板需要的字段 (含义同 ChassisCmdData)
 struct Gimbal2ChassisData {
-    ChassisMode chassis_mode = ChassisMode::ZERO_FORCE;
-    float vx           = 0;     // 前进速度
-    float vy           = 0;     // 横移速度
-    float wz           = 0;     // 旋转速度
-    float offset_angle = 0;     // 云台-底盘偏转角 (deg)
-    float yaw_ins      = 0;     // 云台 yaw 陀螺仪角度 (deg), 底盘跟随用
+    ChassisMode chassis_mode     = ChassisMode::ZERO_FORCE;
+    float       vx               = 0;  // m/s
+    float       vy               = 0;  // m/s
+    float       small_yaw_rel    = 0;  // deg, 俯视逆时针正
+    uint8_t     small_yaw_online = 0;  // 1 = 小 Yaw 闭环中
 };
 
 // 底盘板 → 云台板: 裁判系统数据转发
@@ -171,7 +177,9 @@ inline Topic<InsData> ins_topic;
 // 遥控器 (~70 Hz, ISR 回调发布)
 inline Topic<remote::Dt7Data> remote_topic;
 
-// CMD → 子系统 命令 (200 Hz, robot_cmd 发布)
+// CMD → 子系统 命令 (200 Hz, robot_task 发布)
+// chassis_cmd_topic 发布者: ONE_BOARD / GIMBAL_BOARD 为 robot_task;
+// CHASSIS_BOARD 为 comm_task (把云台板发来的 Gimbal2ChassisData 还原, 通信断开时发 ZERO_FORCE)
 inline Topic<ChassisCmdData>  chassis_cmd_topic;
 inline Topic<GimbalCmdData>   gimbal_cmd_topic;
 inline Topic<ShootCmdData>    shoot_cmd_topic;

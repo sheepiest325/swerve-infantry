@@ -4,10 +4,13 @@
 #include "sal_dwt.h"
 
 // 按板型条件编译子系统
-// ONE_BOARD: 底盘 + 云台 (大 Yaw); 发射与舵向 GM6020 在 CAN2 上 ID 冲突, 只在 GIMBAL_BOARD 运行
+// CHASSIS_BOARD: 底盘 + 大 Yaw; GIMBAL_BOARD: 小 Yaw / 两级 Pitch + 发射
+// ONE_BOARD (无云台时的架空调试): 底盘 + 大 Yaw + 云台; 发射与舵向 GM6020 在 CAN2 上 ID 冲突, 不运行
 #if defined(ONE_BOARD) || defined(CHASSIS_BOARD)
 #include "chassis_motors.hpp"
+#include "big_yaw_motors.hpp"
 static ChassisMotors chassis;
+static BigYawMotors  big_yaw;
 #endif
 
 #if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
@@ -32,6 +35,7 @@ void MotorTaskStart() {
     // Pre-scheduler: Subscribe + 创建电机 (满足 Topic 时序约束)
 #if defined(ONE_BOARD) || defined(CHASSIS_BOARD)
     chassis.Init();
+    big_yaw.Init();
 #endif
 #if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
     gimbal.Init();
@@ -58,7 +62,9 @@ void MotorTaskStart() {
             gimbal.Tick(dt);
 #endif
 #if defined(ONE_BOARD) || defined(CHASSIS_BOARD)
-            chassis.Tick(dt);
+            // 大 Yaw 先跑: 底盘本拍要用它的夹角与闭环状态
+            big_yaw.Tick(dt);
+            chassis.Tick(dt, big_yaw.RelDeg(), big_yaw.IsClosedLoop());
 #endif
 #if defined(GIMBAL_BOARD)
             shoot.Tick(dt);
