@@ -23,9 +23,10 @@ static DmDriver* loader_test = nullptr;
 // 堵转判定: 电机在线满 STALL_GRACE_MS 后, 实测速度连续 STALL_TIME_MS 低于目标的 STALL_RATIO
 // 用比例判定: 反馈速度量程 (v_max) 若与电机设置不符只会整体缩放, 不至于误判
 // 判为堵转或电机报故障 (过温/过流等) → 失能并锁存到复位, 蜂鸣器响一声
-static constexpr uint16_t STALL_GRACE_MS = 300;
-static constexpr uint16_t STALL_TIME_MS  = 300;
-static constexpr float    STALL_RATIO    = 0.2f;
+// 卡死 0.5 s 才断: 短暂卡顿 (弹丸挤压) 不误触发, 又不至于长时间堵转发热
+static constexpr uint16_t STALL_GRACE_MS = 500;
+static constexpr uint16_t STALL_TIME_MS  = 500;
+static constexpr float    STALL_RATIO    = 0.1f;
 static uint16_t online_ms = 0;
 static uint16_t stall_ms  = 0;
 
