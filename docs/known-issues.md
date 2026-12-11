@@ -62,4 +62,6 @@
 
 ## 开发环境
 
-- macOS 上编译宿主机测试，`Core/module/daemon/daemon.hpp` 的 `namespace daemon` 和 macOS `<stdlib.h>` 声明的 `daemon()` 函数同名，报重定义；要在 `CMAKE_CXX_FLAGS` 里加 `-D_POSIX_C_SOURCE=200809L`。Linux CI 上 GCC、Clang 都没有这个问题（已核实）。
+- `Core/module/daemon/daemon.hpp` 的 `namespace daemon` 和 libc 声明的 `daemon()` 函数同名，同一个编译单元里两者都可见时报重定义（已核实）：
+  - macOS 上 `<stdlib.h>` 就声明了 `daemon()`，编译宿主机测试要在 `CMAKE_CXX_FLAGS` 里加 `-D_POSIX_C_SOURCE=200809L`。
+  - Linux 上 `<unistd.h>` 声明它，gtest 会带进 `<unistd.h>`，所以测试文件不能直接 include `daemon.hpp`；要驱动 daemon 就起 daemon_task，用 `test::StepTask("daemon")`。这个约束 macOS 本机编译发现不了，只有 CI 会报。

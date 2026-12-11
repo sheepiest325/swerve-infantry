@@ -206,10 +206,12 @@ target_include_directories(test_topic_wiring_chassis PRIVATE
 rmec_add_flow_test(test_comm_task_gimbal
     flow/test_comm_task_gimbal.cpp
     ${RMEC_CORE}/app/comm_task/comm_task.cpp
+    ${RMEC_CORE}/app/daemon_task/daemon_task.cpp
     ${RMEC_CORE}/sal/log/log.cc
 )
 target_compile_definitions(test_comm_task_gimbal PRIVATE GIMBAL_BOARD)
 target_include_directories(test_comm_task_gimbal PRIVATE
     ${RMEC_CORE}/app/comm_task
+    ${RMEC_CORE}/app/daemon_task
     ${RMEC_CORE}/module/can_comm
 )
