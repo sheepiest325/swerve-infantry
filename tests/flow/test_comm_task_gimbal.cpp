@@ -3,6 +3,7 @@
 #include "TaskManager.hpp"
 #include "can.h"
 #include "comm_task.hpp"
+#include "daemon.hpp"
 #include "robot_def.hpp"
 #include "robot_topics.hpp"
 #include "fake_sal_test_api.hpp"
@@ -69,6 +70,7 @@ Chassis2GimbalData RefereeSample() {
     d.bullet_speed          = 15.5f;
     d.sentry_info           = 0xDEADBEEF;
     d.sentry_info_2         = 7;
+    d.referee_online        = 1;
     return d;
 }
 
@@ -80,6 +82,7 @@ TEST(GimbalComm, StartRegisters) {
     for (auto& t : test::TaskRegistry()) found |= (t.name == "comm");
     ASSERT_TRUE(found);
     test::RunTaskInit("comm");
+    EXPECT_FALSE(CommIsOnline());
 }
 
 TEST(GimbalComm, ChassisCmdSentToChassisBoard) {
@@ -131,6 +134,11 @@ TEST(GimbalComm, ChassisFramesPublishBoardComm) {
     ASSERT_TRUE(board_out->Read(got));
     // 整组字节原样到达. 结构体是 pack(1), EXPECT_EQ 按引用接收参数, 逐字段比较会绑定未对齐地址 (UBSan 报错)
     EXPECT_EQ(std::memcmp(&got, &d, sizeof(d)), 0);
+
+    // 双板通信在线要等 daemon 跑一拍 (本测试不跑 daemon_task, 直接调 TickAll)
+    EXPECT_FALSE(CommIsOnline());
+    daemon::DaemonInstance::TickAll();
+    EXPECT_TRUE(CommIsOnline());
 }
 
 TEST(GimbalComm, IncompleteFrameSetKeepsPreviousSnapshot) {

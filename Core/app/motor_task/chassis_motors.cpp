@@ -1,6 +1,7 @@
 #include "chassis_motors.hpp"
 #include "robot_def.hpp"
 #include "math.hpp"
+#include "xTools.hpp"
 
 #include <cmath>
 
@@ -34,6 +35,7 @@ constexpr ModuleDef MODULE_DEFS[ChassisMotors::kModuleCount] = {
 
 void ChassisMotors::Init() {
     cmd_reader_ = chassis_cmd_topic.Subscribe();
+    if (!cmd_reader_) DEBUG_DEADLOCK("[ChassisMotors] chassis_cmd_topic subscribers full");
 
     follow_pid_.Init({
         .kp        = CHASSIS_FOLLOW_KP,
@@ -165,7 +167,6 @@ void ChassisMotors::Tick(float dt, float big_yaw_rel_deg, bool big_yaw_closed) {
 
     for (std::size_t i = 0; i < kModuleCount; ++i) {
         SwerveModule& m = modules_[i];
-        m.drive->Enable();
         m.steer->Enable();
 
         const float total = m.steer->Measure().total_angle;
@@ -183,9 +184,12 @@ void ChassisMotors::Tick(float dt, float big_yaw_rel_deg, bool big_yaw_closed) {
         }
 
         m.steer->SetRef(steer_ref);
-        m.drive->SetRef(m.target_speed * m.drive_scale * m.drive_dir * WHEEL_MPS_TO_ROTOR_APS);
-
         m.steer->Update(dt);
+
+        // 舵向本拍不出力时轮子朝向不受控, 同组驱动一起卸力; 舵向重新出力的那一拍驱动跟着上力
+        if (m.steer->IsActive()) m.drive->Enable();
+        else                     m.drive->Disable();
+        m.drive->SetRef(m.target_speed * m.drive_scale * m.drive_dir * WHEEL_MPS_TO_ROTOR_APS);
         m.drive->Update(dt);
     }
 }

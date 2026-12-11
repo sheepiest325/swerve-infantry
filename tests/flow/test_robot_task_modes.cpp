@@ -9,9 +9,14 @@
 #include "remote_task.hpp"
 #include "vision_task.hpp"
 #include "ins_task.hpp"
-#include "referee_task.hpp"
+#include "comm_task.hpp"
 
 #include <cstdint>
+
+// 云台板构建: 裁判数据来自底盘板经双板通信转发的 board_comm_topic
+#if !defined(GIMBAL_BOARD)
+#error "test_robot_task_modes must be built with -DGIMBAL_BOARD"
+#endif
 
 // ======================== 联机状态桩 ========================
 // robot_task.cpp 引用的跨 TU helper 在此用可控开关替换 (链接期替换真 task 实现)
@@ -19,16 +24,12 @@
 static bool g_remote_online  = false;
 static bool g_ins_ready      = true;
 static bool g_vision_online  = false;
-static bool g_referee_online = false;
-static vision::AimMode g_last_aim = vision::AimMode::OFF;
+static bool g_comm_online    = false;
 
 bool RemoteIsOnline() { return g_remote_online; }
 bool InsIsReady() { return g_ins_ready; }
 bool VisionIsOnline() { return g_vision_online; }
-bool RefereeIsOnline() { return g_referee_online; }
-void VisionSetMode(vision::AimMode mode, vision::EnemyColor, float) {
-    g_last_aim = mode;
-}
+bool CommIsOnline() { return g_comm_online; }
 
 namespace {
 
@@ -39,6 +40,7 @@ using remote::SwitchPos;
 TopicReader<GimbalCmdData>*  gimbal_out  = nullptr;
 TopicReader<ChassisCmdData>* chassis_out = nullptr;
 TopicReader<ShootCmdData>*   shoot_out   = nullptr;
+TopicReader<VisionCmdData>*  vision_out  = nullptr;
 
 remote::Dt7Data MakeRc(SwitchPos sw_r, SwitchPos sw_l = SwitchPos::MID) {
     remote::Dt7Data rc{};
@@ -53,15 +55,29 @@ void PublishRcAndStep(const remote::Dt7Data& rc) {
 }
 
 // Latest(): 非消费式读取, 同一周期可多次断言
-GimbalCmdData  Gimbal()   { return gimbal_out->Latest(); }
-ChassisCmdData Chassis()  { return chassis_out->Latest(); }
-ShootCmdData   ShootCmd() { return shoot_out->Latest(); }
+GimbalCmdData  Gimbal()    { return gimbal_out->Latest(); }
+ChassisCmdData Chassis()   { return chassis_out->Latest(); }
+ShootCmdData   ShootCmd()  { return shoot_out->Latest(); }
+VisionCmdData  VisionCmd() { return vision_out->Latest(); }
+
+// 底盘板转发来的裁判数据: 热量上限 100、当前 30 (剩余 70), 红方 3 号, 实测弹速 15.5 m/s
+Chassis2GimbalData ForwardedReferee(bool referee_online) {
+    Chassis2GimbalData d{};
+    d.shooter_heat_limit = 100;
+    d.shooter_17mm_heat  = 30;
+    d.robot_id           = 3;
+    d.bullet_speed       = 15.5f;
+    d.referee_online     = referee_online ? 1 : 0;
+    return d;
+}
 
 TEST(RobotTaskModes, StartRegistersAndInits) {
     gimbal_out  = gimbal_cmd_topic.Subscribe();
     chassis_out = chassis_cmd_topic.Subscribe();
     shoot_out   = shoot_cmd_topic.Subscribe();
+    vision_out  = vision_cmd_topic.Subscribe();
     ASSERT_NE(gimbal_out, nullptr);
+    ASSERT_NE(vision_out, nullptr);
 
     RobotTaskStart();
     ASSERT_EQ(test::TaskRegistry().size(), 1u);
@@ -78,9 +94,11 @@ TEST(RobotTaskModes, RemoteOfflineForcesZeroForce) {
     PublishRcAndStep(MakeRc(SwitchPos::MID));
     EXPECT_EQ(Gimbal().mode, GimbalMode::ZERO_FORCE);
     EXPECT_EQ(Chassis().mode, ChassisMode::ZERO_FORCE);
-    // 裁判系统从未上线: 视为台架调试, 不限热量
+    // 裁判系统从未上线: 视为台架调试, 不限热量; 视觉拿不到颜色, 弹速用默认值
     EXPECT_EQ(ShootCmd().rest_heat, 255);
     EXPECT_EQ(ShootCmd().friction_mode, FrictionMode::OFF);
+    EXPECT_EQ(VisionCmd().enemy_color, vision::EnemyColor::UNKNOWN);
+    EXPECT_FLOAT_EQ(VisionCmd().bullet_speed, VISION_BULLET_SPEED);
 }
 
 TEST(RobotTaskModes, SwitchDownIsZeroForce) {
@@ -94,7 +112,7 @@ TEST(RobotTaskModes, SwitchMidIsGyroNoFollow) {
     PublishRcAndStep(MakeRc(SwitchPos::MID));
     EXPECT_EQ(Gimbal().mode, GimbalMode::GYRO_MODE);
     EXPECT_EQ(Chassis().mode, ChassisMode::NO_FOLLOW);
-    EXPECT_EQ(g_last_aim, vision::AimMode::OFF);
+    EXPECT_EQ(VisionCmd().aim_mode, vision::AimMode::OFF);
 }
 
 TEST(RobotTaskModes, InsNotReadyBlocksGyroMode) {
@@ -133,7 +151,7 @@ TEST(RobotTaskModes, VisionTakeoverSetsAbsoluteTargets) {
     EXPECT_EQ(Gimbal().mode, GimbalMode::GYRO_MODE);
     EXPECT_NEAR(Gimbal().yaw, 0.5f * math::RAD_2_DEGREE, 1e-3f);
     EXPECT_NEAR(Gimbal().pitch, -0.2f * math::RAD_2_DEGREE, 1e-3f);
-    EXPECT_EQ(g_last_aim, vision::AimMode::AUTO_AIM);
+    EXPECT_EQ(VisionCmd().aim_mode, vision::AimMode::AUTO_AIM);
 }
 
 TEST(RobotTaskModes, StickIntegratesTargetWhenNoVision) {
@@ -143,7 +161,7 @@ TEST(RobotTaskModes, StickIntegratesTargetWhenNoVision) {
     rc.ch_r_x = 660;  // 满杆右推: 俯视顺时针 200 deg/s × 5 ms = 1°/步, IMU yaw 逆时针正
     PublishRcAndStep(rc);
     EXPECT_NEAR(Gimbal().yaw, yaw_before - 1.0f, 1e-3f);
-    EXPECT_EQ(g_last_aim, vision::AimMode::OFF);
+    EXPECT_EQ(VisionCmd().aim_mode, vision::AimMode::OFF);
 }
 
 TEST(RobotTaskModes, VisionYawTakesShortArcInMultiTurnFrame) {
@@ -255,18 +273,57 @@ TEST(RobotTaskModes, DialControlsLoader) {
     EXPECT_EQ(ShootCmd().load_mode, LoaderMode::STOP);
 }
 
+TEST(RobotTaskModes, SwitchDownBlocksShooting) {
+    // 右拨杆下位整车卸力: 左拨杆上位、拨轮下压也不开摩擦轮、不拨弹
+    auto rc = MakeRc(SwitchPos::DOWN, SwitchPos::UP);
+    rc.dial = -660;
+    PublishRcAndStep(rc);
+    EXPECT_EQ(Gimbal().mode, GimbalMode::ZERO_FORCE);
+    EXPECT_EQ(ShootCmd().friction_mode, FrictionMode::OFF);
+    EXPECT_EQ(ShootCmd().load_mode, LoaderMode::STOP);
+
+    // 非法拨杆值同样不发射
+    rc.sw_r = static_cast<SwitchPos>(0);
+    PublishRcAndStep(rc);
+    EXPECT_EQ(ShootCmd().friction_mode, FrictionMode::OFF);
+}
+
+TEST(RobotTaskModes, ForwardedRefereeNeedsCommAndChassisReferee) {
+    // 双板通信在线、但底盘板裁判不在线: 转发来的字段不可用
+    g_comm_online = true;
+    board_comm_topic.Publish(ForwardedReferee(false));
+    PublishRcAndStep(MakeRc(SwitchPos::MID));
+    EXPECT_EQ(ShootCmd().rest_heat, 255);
+    EXPECT_EQ(VisionCmd().enemy_color, vision::EnemyColor::UNKNOWN);
+
+    // 底盘板裁判在线、但双板通信不在线 (board_comm_topic 里是旧数据)
+    g_comm_online = false;
+    board_comm_topic.Publish(ForwardedReferee(true));
+    PublishRcAndStep(MakeRc(SwitchPos::MID));
+    EXPECT_EQ(ShootCmd().rest_heat, 255);
+    EXPECT_EQ(VisionCmd().enemy_color, vision::EnemyColor::UNKNOWN);
+    EXPECT_FLOAT_EQ(VisionCmd().bullet_speed, VISION_BULLET_SPEED);
+}
+
 TEST(RobotTaskModes, HeatLatchSurvivesRefereeDropout) {
-    // 裁判在线: rest = heat_limit - heat = 100 - 30 = 70
-    g_referee_online = true;
-    referee::RefereeData ref{};
-    ref.robot_status.shooter_barrel_heat_limit = 100;
-    ref.power_heat.shooter_17mm_barrel_heat    = 30;
-    referee_topic.Publish(ref);
+    // 两者都在线: rest = heat_limit - heat = 100 - 30 = 70; 红方 → 敌方蓝; 弹速用实测值
+    g_comm_online = true;
+    board_comm_topic.Publish(ForwardedReferee(true));
     PublishRcAndStep(MakeRc(SwitchPos::MID));
     EXPECT_EQ(ShootCmd().rest_heat, 70);
+    EXPECT_EQ(VisionCmd().enemy_color, vision::EnemyColor::BLUE);
+    EXPECT_FLOAT_EQ(VisionCmd().bullet_speed, 15.5f);
 
-    // 比赛中链路闪断: 锁存最后一次真实值, 不得回跳 255 绕过热量保护
-    g_referee_online = false;
+    // 比赛中底盘板裁判链路闪断: 锁存最后一次真实值, 不得回跳 255 绕过热量保护
+    board_comm_topic.Publish(ForwardedReferee(false));
+    PublishRcAndStep(MakeRc(SwitchPos::MID));
+    EXPECT_EQ(ShootCmd().rest_heat, 70);
+    EXPECT_EQ(VisionCmd().enemy_color, vision::EnemyColor::BLUE);
+    EXPECT_FLOAT_EQ(VisionCmd().bullet_speed, 15.5f);
+
+    // 双板通信断开同样锁存
+    g_comm_online = false;
+    board_comm_topic.Publish(ForwardedReferee(true));
     PublishRcAndStep(MakeRc(SwitchPos::MID));
     EXPECT_EQ(ShootCmd().rest_heat, 70);
 }

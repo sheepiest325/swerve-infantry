@@ -24,6 +24,7 @@ set(RMEC_FAKE_SUPPORT
     ${CMAKE_CURRENT_SOURCE_DIR}/support/fake_sal/fake_sal_usart.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/support/fake_sal/fake_sal_can.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/support/fake_sal/fake_task_manager.cc
+    ${CMAKE_CURRENT_SOURCE_DIR}/support/fake_sal/fake_sal_iwdg.cc
 )
 # fake CanInstance 不走 HAL 发送队列, 不读 tx_header_ / tx_mailbox_ / CanMsg::instance;
 # Clang 在定义了全部成员函数的这个编译单元里会报 unused-private-field, GCC 没有这条告警
@@ -63,6 +64,7 @@ function(_rmec_fake_env name)
         ${RMEC_CORE}/sal/can
         ${RMEC_CORE}/sal/dwt
         ${RMEC_CORE}/sal/log
+        ${RMEC_CORE}/sal/iwdg
         ${RMEC_CORE}/module/motor/controller
         ${RMEC_CORE}/module/remote
         ${RMEC_CORE}/module/daemon
@@ -133,12 +135,21 @@ rmec_add_fake_test(test_referee_parser
     unit/test_referee_parser.cpp
     ${RMEC_CORE}/module/referee/referee.cpp
 )
+# robot_task 只在云台板和单板运行, 两种板型的裁判数据来源不同, 各建一个二进制
 rmec_add_flow_test(test_robot_task_modes
     flow/test_robot_task_modes.cpp
     ${RMEC_CORE}/app/robot_task/robot_task.cpp
+    ${RMEC_CORE}/sal/log/log.cc
 )
-# robot_task 只在云台板 (或单板) 运行
 target_compile_definitions(test_robot_task_modes PRIVATE GIMBAL_BOARD)
+target_include_directories(test_robot_task_modes PRIVATE ${RMEC_CORE}/app/comm_task)
+rmec_add_flow_test(test_robot_task_referee_one
+    flow/test_robot_task_referee_one.cpp
+    ${RMEC_CORE}/app/robot_task/robot_task.cpp
+    ${RMEC_CORE}/sal/log/log.cc
+)
+target_compile_definitions(test_robot_task_referee_one PRIVATE ONE_BOARD)
+target_include_directories(test_robot_task_referee_one PRIVATE ${RMEC_CORE}/app/comm_task)
 rmec_add_flow_test(test_shoot_loader
     flow/test_shoot_loader.cpp
     ${RMEC_CORE}/app/motor_task/shoot_motors.cpp
@@ -195,6 +206,7 @@ target_include_directories(test_topic_wiring_chassis PRIVATE
 rmec_add_flow_test(test_comm_task_gimbal
     flow/test_comm_task_gimbal.cpp
     ${RMEC_CORE}/app/comm_task/comm_task.cpp
+    ${RMEC_CORE}/sal/log/log.cc
 )
 target_compile_definitions(test_comm_task_gimbal PRIVATE GIMBAL_BOARD)
 target_include_directories(test_comm_task_gimbal PRIVATE

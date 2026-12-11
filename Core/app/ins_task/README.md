@@ -6,11 +6,16 @@ IMU 姿态估计任务, 1 kHz FreeRTOS 任务。
 
 ### 初始化
 
+`InsTaskStart()` 里 (调度器启动前):
+
 1. 根据 `robot_def.hpp` 配置创建 `Bmi088` 实例 (PRE_CALIBRATED 模式跳过在线校准)
-2. 读取 100 个加速度计样本, 计算平均重力方向
-3. 调用 `ahrs::GravityToQuaternion()` 得到初始四元数
-4. 创建 `Ins` 实例, 用初始四元数初始化 EKF
-5. 预热 DWT 计时器
+2. BMI088 初始化成功才创建 `Ins` 实例; 失败时 `InsIsReady()` 保持 false
+
+任务的 `init_func` 里:
+
+1. 读取 100 个加速度计样本, 计算平均重力方向
+2. 调用 `ahrs::GravityToQuaternion()` 得到初始四元数, 初始化 EKF
+3. 预热 DWT 计时器
 
 ### 循环 (1 kHz)
 

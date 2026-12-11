@@ -6,7 +6,9 @@
 #include "vision_task.hpp"
 #include "remote_task.hpp"
 #include "referee_task.hpp"
+#include "comm_task.hpp"
 #include "ins_task.hpp"
+#include "xTools.hpp"
 
 // ======================== 协议与任务常量 ========================
 // 手调参数 (灵敏度、阈值等) 在 robot_def.hpp
@@ -23,7 +25,11 @@ static constexpr float    ROBOT_DT        = static_cast<float>(ROBOT_PERIOD_MS) 
 static TopicReader<remote::Dt7Data>*       rc_reader          = nullptr;
 static TopicReader<vision::VisionRxData>*  vision_reader      = nullptr;
 static TopicReader<GimbalFeedData>*        gimbal_feed_reader = nullptr;
+#if defined(GIMBAL_BOARD)
+static TopicReader<Chassis2GimbalData>*    board_comm_reader  = nullptr;
+#else
 static TopicReader<referee::RefereeData>*  referee_reader     = nullptr;
+#endif
 
 static float yaw_target   = 0;
 static float pitch_target = 0;
@@ -35,6 +41,50 @@ static GimbalMode last_mode = GimbalMode::ZERO_FORCE;
 static float StickToUnit(int16_t ch) {
     if (ch > -CHASSIS_RC_DEADBAND && ch < CHASSIS_RC_DEADBAND) return 0.0f;
     return math::ClampAbs(static_cast<float>(ch) / CH_FULL_SCALE, 1.0f);
+}
+
+// robot_task 用到的裁判数据. online 为 false 时其余字段不可用
+struct RefereeView {
+    bool     online        = false;
+    int32_t  heat_limit    = 0;  // 17mm 枪口热量上限
+    int32_t  heat          = 0;  // 17mm 枪口当前热量
+    uint8_t  robot_id      = 0;  // 红方 1-11, 蓝方 101-111
+    float    bullet_speed  = 0;  // 最近一发的实测弹速 (m/s), 还没发过弹时为 0
+    float    power_limit   = 0;  // 底盘功率上限 (W)
+    float    buffer_energy = 0;  // 缓冲能量 (J)
+};
+
+// 单板读本板裁判系统. 云台板没有裁判系统, 读底盘板经双板通信转发的数据,
+// 双板通信在线且底盘板裁判在线才算有效 (收到第一组帧之前 board_comm_topic 是全零)
+static RefereeView ReadReferee() {
+    RefereeView v;
+#if defined(GIMBAL_BOARD)
+    static Chassis2GimbalData d{};
+    board_comm_reader->Read(d);
+    v.online        = CommIsOnline() && d.referee_online != 0;
+    v.heat_limit    = d.shooter_heat_limit;
+    v.heat          = d.shooter_17mm_heat;
+    v.robot_id      = d.robot_id;
+    v.bullet_speed  = d.bullet_speed;
+    v.power_limit   = static_cast<float>(d.chassis_power_limit);
+    v.buffer_energy = static_cast<float>(d.buffer_energy);
+#else
+    static referee::RefereeData d{};
+    referee_reader->Read(d);
+    v.online        = RefereeIsOnline();
+    v.heat_limit    = d.robot_status.shooter_barrel_heat_limit;
+    v.heat          = d.power_heat.shooter_17mm_barrel_heat;
+    v.robot_id      = d.robot_status.robot_id;
+    v.bullet_speed  = d.shoot_data.initial_speed;
+    v.power_limit   = static_cast<float>(d.robot_status.chassis_power_limit);
+    v.buffer_energy = static_cast<float>(d.power_heat.buffer_energy);
+#endif
+    return v;
+}
+
+static vision::EnemyColor EnemyColorOf(uint8_t robot_id) {
+    if (robot_id == 0) return vision::EnemyColor::UNKNOWN;  // 还没收到 0x0201
+    return robot_id < 100 ? vision::EnemyColor::BLUE : vision::EnemyColor::RED;
 }
 
 static void RobotTick() {
@@ -51,9 +101,7 @@ static void RobotTick() {
     static GimbalFeedData feed{};
     gimbal_feed_reader->Read(feed);
 
-    // 读取裁判系统数据 (无发布者的板型上保持默认值)
-    static referee::RefereeData ref{};
-    referee_reader->Read(ref);
+    const RefereeView ref = ReadReferee();
 
     // ---- 模式判断 ----
     // 遥控器离线时无条件 ZERO_FORCE; 非法拨杆值 (如 0) 落入 default 同样 ZERO_FORCE
@@ -122,11 +170,21 @@ static void RobotTick() {
 
     last_mode = mode;
 
-    // 根据右拨杆实时更新视觉自瞄模式
-    vision::AimMode aim = (rc_online && rc.sw_r == remote::SwitchPos::UP)
-                          ? vision::AimMode::AUTO_AIM
-                          : vision::AimMode::OFF;
-    VisionSetMode(aim, vision::EnemyColor::UNKNOWN, VISION_BULLET_SPEED);
+    // ---- 发布视觉命令 ----
+    // 敌方颜色和实测弹速在裁判数据有效时更新, 链路闪断时保持最后一次的值 (同剩余热量)
+    static vision::EnemyColor enemy_color = vision::EnemyColor::UNKNOWN;
+    static float bullet_speed = VISION_BULLET_SPEED;
+    if (ref.online) {
+        enemy_color = EnemyColorOf(ref.robot_id);
+        if (ref.bullet_speed > 0) bullet_speed = ref.bullet_speed;
+    }
+    VisionCmdData vcmd{};
+    vcmd.aim_mode     = (rc_online && rc.sw_r == remote::SwitchPos::UP)
+                        ? vision::AimMode::AUTO_AIM
+                        : vision::AimMode::OFF;
+    vcmd.enemy_color  = enemy_color;
+    vcmd.bullet_speed = bullet_speed;
+    vision_cmd_topic.Publish(vcmd);
 
     // ---- 发布云台命令 ----
     GimbalCmdData cmd{};
@@ -152,15 +210,18 @@ static void RobotTick() {
     }
     ccmd.small_yaw_rel    = feed.small_yaw_rel;
     ccmd.small_yaw_online = feed.yaw_online;
-    if (RefereeIsOnline()) {
-        ccmd.power_limit   = static_cast<float>(ref.robot_status.chassis_power_limit);
-        ccmd.buffer_energy = static_cast<float>(ref.power_heat.buffer_energy);
+    // 云台板上这两个字段不进双板通信, 底盘板的 comm_task 用本板裁判数据重新填
+    if (ref.online) {
+        ccmd.power_limit   = ref.power_limit;
+        ccmd.buffer_energy = ref.buffer_energy;
     }
     chassis_cmd_topic.Publish(ccmd);
 
     // ---- 发布发射命令 ----
+    // 右拨杆中位、上位整车上力时才允许发射; 下位卸力和非法拨杆值都不发射
+    const bool powered = rc.sw_r == remote::SwitchPos::MID || rc.sw_r == remote::SwitchPos::UP;
     ShootCmdData scmd{};
-    if (rc_online && rc.sw_l == remote::SwitchPos::UP) {
+    if (rc_online && powered && rc.sw_l == remote::SwitchPos::UP) {
         scmd.friction_mode = FrictionMode::ON;
         // 拨轮下压连发, 上抬退弹 (方向若与实车相反, 调换两处阈值符号)
         if (rc.dial < -DIAL_THRESHOLD)
@@ -170,12 +231,11 @@ static void RobotTick() {
         else
             scmd.load_mode = LoaderMode::STOP;
     }
-    // 剩余热量: 裁判在线用真实值; 从未上线视为台架调试不限制;
+    // 剩余热量: 裁判数据有效时用真实值; 从未有效视为台架调试不限制;
     // 比赛中链路闪断则锁存最后一次真实值, 避免掉线瞬间绕过热量保护
     static uint8_t rest_heat_latch = 255;
-    if (RefereeIsOnline()) {
-        int32_t rest = static_cast<int32_t>(ref.robot_status.shooter_barrel_heat_limit)
-                     - static_cast<int32_t>(ref.power_heat.shooter_17mm_barrel_heat);
+    if (ref.online) {
+        const int32_t rest = ref.heat_limit - ref.heat;
         rest_heat_latch = static_cast<uint8_t>(math::Clamp(static_cast<float>(rest), 0.0f, 255.0f));
     }
     scmd.rest_heat = rest_heat_latch;
@@ -187,7 +247,15 @@ void RobotTaskStart() {
     rc_reader          = remote_topic.Subscribe();
     vision_reader      = vision_topic.Subscribe();
     gimbal_feed_reader = gimbal_feed_topic.Subscribe();
+#if defined(GIMBAL_BOARD)
+    board_comm_reader  = board_comm_topic.Subscribe();
+    const bool referee_subscribed = board_comm_reader != nullptr;
+#else
     referee_reader     = referee_topic.Subscribe();
+    const bool referee_subscribed = referee_reader != nullptr;
+#endif
+    if (!rc_reader || !vision_reader || !gimbal_feed_reader || !referee_subscribed)
+        DEBUG_DEADLOCK("[robot_task] topic subscribers full");
 
     static TaskManager robot_task({
         .name       = "robot",

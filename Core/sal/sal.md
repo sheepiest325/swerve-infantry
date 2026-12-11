@@ -28,6 +28,7 @@ SAL 层是对 STM32 片上外设的 C++ 封装，为上层 module 层提供统�
 | DWT | `dwt/sal_dwt.h` | 静态+实例 | 高精度计时（微秒级），延时，代码耗时测量 |
 | Flash | `flash/sal_flash.h` | 纯静态 | 内部 Flash 擦/读/写，用于掉电参数保存 |
 | USB | `usb/sal_usb.h` | 单例 | USB CDC 虚拟串口 |
+| IWDG | `iwdg/sal_iwdg.h` | 纯静态 | 独立看门狗启动 / 喂狗，调试器暂停内核时冻结 |
 | Log | `log/log.h` | 宏 | Segger RTT 日志（LOGINFO / LOGWARNING / LOGERROR） |
 | TaskManager | `TaskManager.hpp` | 实例 | FreeRTOS 任务封装，自带 DWT 性能统计 |
 

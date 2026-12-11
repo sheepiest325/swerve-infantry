@@ -1,7 +1,5 @@
 #pragma once
 
-namespace referee { class RefereeParser; }
-
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -13,8 +11,5 @@ void VideoLinkInit();
 }
 #endif
 
+/// 本板裁判系统常规链路在线. 云台板没有常规链路, 恒为 false
 bool RefereeIsOnline();
-
-/// 获取常规链路 RefereeParser 指针 (用于 UI 发送等)
-/// @note 云台板/底盘板未编译常规链路时返回 nullptr
-referee::RefereeParser* GetRefereeParser();

@@ -139,6 +139,9 @@ standard names. */
 /* USER CODE BEGIN Defines */
 /* ucHeap 由外部定义并放置在 CCMRAM, 见 Core/sal/freertos_heap.c */
 #define configAPPLICATION_ALLOCATED_HEAP 1
+/* 栈溢出检查方法 2, 钩子见 Core/sal/freertos_hooks.cc.
+   在 CubeMX 里打开 CHECK_FOR_STACK_OVERFLOW 会在生成段再定义一次并生成同名钩子, 届时删掉这里和那个钩子之一 */
+#define configCHECK_FOR_STACK_OVERFLOW 2
 /* USER CODE END Defines */
 
 #endif /* FREERTOS_CONFIG_H */

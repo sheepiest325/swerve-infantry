@@ -145,12 +145,14 @@ TEST(TopicWiring, BigYawUnloadsOnZeroForce) {
 }
 
 // 注入舵向 GM6020 反馈 (rx 0x204+id): 编码器停在该轮零位 → heading 0° (朝正前)
-void InjectSteersAtZero() {
+// skip: 不注入的轮组下标 (顺序 LF, RF, LB, RB), -1 表示全部注入
+void InjectSteersAtZero(int skip = -1) {
     const uint16_t offs[4] = {STEER_LF_OFFSET_ECD, STEER_RF_OFFSET_ECD,
                               STEER_LB_OFFSET_ECD, STEER_RB_OFFSET_ECD};
     const uint8_t ids[4] = {STEER_LF_MOTOR_ID, STEER_RF_MOTOR_ID,
                             STEER_LB_MOTOR_ID, STEER_RB_MOTOR_ID};
     for (int i = 0; i < 4; ++i) {
+        if (i == skip) continue;
         const uint8_t frame[8] = {static_cast<uint8_t>(offs[i] >> 8),
                                   static_cast<uint8_t>(offs[i] & 0xFF), 0, 0, 0, 0, 0, 0};
         test::InjectCanRx(&STEER_CAN_HANDLE, 0x204u + ids[i], frame);
@@ -187,6 +189,29 @@ TEST(TopicWiring, ForwardCmdDrivesAllDriveWheels) {
     EXPECT_NE(lf, 0);
     for (uint8_t off : {2, 4, 6})
         EXPECT_EQ(LastOutput(&CHASSIS_CAN_HANDLE, 0x200, off), lf) << "wheel offset " << int(off);
+}
+
+TEST(TopicWiring, SteerOfflineStopsOnlyItsDrive) {
+    // 上一用例结束时四组都在出力. 右后 (下标 3) 舵向停发反馈直到离线, 其余照常
+    constexpr int kRb = 3;
+    constexpr uint8_t kRbDriveOffset = 6;  // 驱动 id4 在 0x200 帧里的偏移
+    const auto cmd = MakeCmd(ChassisMode::NO_FOLLOW, 1.0f, 0);
+    chassis_cmd_topic.Publish(cmd);
+    for (int i = 0; i <= DjiDriver::OFFLINE_THRESHOLD; ++i) {
+        if (i == DjiDriver::OFFLINE_THRESHOLD) test::ResetFakeRecords();
+        InjectSteersAtZero(kRb);
+        InjectDrivesStopped();
+        StepMotorTask();
+    }
+    EXPECT_EQ(LastOutput(&CHASSIS_CAN_HANDLE, 0x200, kRbDriveOffset), 0);
+    for (uint8_t off : {0, 2, 4})
+        EXPECT_NE(LastOutput(&CHASSIS_CAN_HANDLE, 0x200, off), 0) << "wheel offset " << int(off);
+
+    // 舵向恢复反馈, 连续在线满保持期后这一组驱动重新出力
+    StepChassisOnline(cmd, kHoldTicks);
+    test::ResetFakeRecords();
+    StepChassisOnline(cmd, 1);
+    EXPECT_NE(LastOutput(&CHASSIS_CAN_HANDLE, 0x200, kRbDriveOffset), 0);
 }
 
 TEST(TopicWiring, LateralCmdDrivesAllSteers) {
