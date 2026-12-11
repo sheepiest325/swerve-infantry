@@ -8,20 +8,6 @@
 
 namespace {
 
-DmDriverConfig MitConfig(CAN_HandleTypeDef* can, uint32_t tx_id, uint32_t rx_id,
-                         float p_max, float v_max, float t_max) {
-    DmDriverConfig cfg{};
-    cfg.can_handle = can;
-    cfg.tx_id      = tx_id;
-    cfg.rx_id      = rx_id;
-    cfg.cmd_id     = tx_id;  // MIT 模式使能帧发到 CAN_ID
-    cfg.mode       = DmControlMode::MIT;
-    cfg.p_max      = p_max;
-    cfg.v_max      = v_max;
-    cfg.t_max      = t_max;
-    return cfg;
-}
-
 float Pitch1Target(Pitch1Pos pos) {
     switch (pos) {
     case Pitch1Pos::RAISED:  return PITCH1_RAISED_RAD;
@@ -58,10 +44,15 @@ void GimbalMotors::Init() {
         cfg.feedback_override.angle_fb = &ins_cache_.yaw_total;
         cfg.feedback_override.speed_fb = &yaw_rate_dps_;
 
-        small_yaw_ = new DmM(MitConfig(&SMALL_YAW_CAN_HANDLE,
-                                       SMALL_YAW_DM_TX_ID, SMALL_YAW_DM_MST_ID,
-                                       SMALL_YAW_DM_P_MAX, SMALL_YAW_DM_V_MAX,
-                                       SMALL_YAW_DM_T_MAX),
+        small_yaw_ = new DmM(DmDriverConfig{
+                                 .can_handle = &SMALL_YAW_CAN_HANDLE,
+                                 .can_id     = SMALL_YAW_DM_CAN_ID,
+                                 .rx_id      = SMALL_YAW_DM_MST_ID,
+                                 .mode       = DmControlMode::MIT,
+                                 .p_max      = SMALL_YAW_DM_P_MAX,
+                                 .v_max      = SMALL_YAW_DM_V_MAX,
+                                 .t_max      = SMALL_YAW_DM_T_MAX,
+                             },
                              cfg);
     }
 
@@ -86,23 +77,29 @@ void GimbalMotors::Init() {
         cfg.feedback_override.angle_fb = &ins_cache_.euler[1];
         cfg.feedback_override.speed_fb = &pitch_rate_dps_;
 
-        pitch_ = new DmM(MitConfig(&PITCH_CAN_HANDLE, PITCH_DM_TX_ID, PITCH_DM_MST_ID,
-                                   PITCH_DM_P_MAX, PITCH_DM_V_MAX, PITCH_DM_T_MAX),
+        pitch_ = new DmM(DmDriverConfig{
+                             .can_handle = &PITCH_CAN_HANDLE,
+                             .can_id     = PITCH_DM_CAN_ID,
+                             .rx_id      = PITCH_DM_MST_ID,
+                             .mode       = DmControlMode::MIT,
+                             .p_max      = PITCH_DM_P_MAX,
+                             .v_max      = PITCH_DM_V_MAX,
+                             .t_max      = PITCH_DM_T_MAX,
+                         },
                          cfg);
     }
 
-    // 一级 Pitch DM4310 — 位置速度模式, 使能/控制帧都发到 0x100+CAN_ID
+    // 一级 Pitch DM4310 — 位置速度模式
     {
-        DmDriverConfig drv_cfg{};
-        drv_cfg.can_handle = &PITCH_CAN_HANDLE;
-        drv_cfg.tx_id      = PITCH1_DM_TX_ID;
-        drv_cfg.rx_id      = PITCH1_DM_MST_ID;
-        drv_cfg.cmd_id     = PITCH1_DM_TX_ID;
-        drv_cfg.mode       = DmControlMode::POSITION_VELOCITY;
-        drv_cfg.p_max      = PITCH1_DM_P_MAX;
-        drv_cfg.v_max      = PITCH1_DM_V_MAX;
-        drv_cfg.t_max      = PITCH1_DM_T_MAX;
-        pitch1_ = new DmDriver(drv_cfg);
+        pitch1_ = new DmDriver(DmDriverConfig{
+            .can_handle = &PITCH_CAN_HANDLE,
+            .can_id     = PITCH1_DM_CAN_ID,
+            .rx_id      = PITCH1_DM_MST_ID,
+            .mode       = DmControlMode::POSITION_VELOCITY,
+            .p_max      = PITCH1_DM_P_MAX,
+            .v_max      = PITCH1_DM_V_MAX,
+            .t_max      = PITCH1_DM_T_MAX,
+        });
 
         // 构造函数已发使能; 未标定时立即失能, want_enable_ 置 false 后 MaintainAll 不再重使能
         if (!PITCH1_CALIBRATED)

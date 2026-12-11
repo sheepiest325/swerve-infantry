@@ -22,17 +22,16 @@ void BigYawMotors::Init() {
         .integral_limit = YAW_SPEED_INTEGRAL_LIMIT,
     };
 
-    DmDriverConfig drv_cfg{};
-    drv_cfg.can_handle = &YAW_CAN_HANDLE;
-    drv_cfg.tx_id      = YAW_DM_TX_ID;
-    drv_cfg.rx_id      = YAW_DM_MST_ID;
-    drv_cfg.cmd_id     = YAW_DM_CMD_ID;
-    drv_cfg.mode       = DmControlMode::MIT;
-    drv_cfg.p_max      = YAW_DM_P_MAX;
-    drv_cfg.v_max      = YAW_DM_V_MAX;
-    drv_cfg.t_max      = YAW_DM_T_MAX;
-
-    yaw_ = new YawM(drv_cfg, cfg);
+    yaw_ = new YawM(DmDriverConfig{
+                        .can_handle = &YAW_CAN_HANDLE,
+                        .can_id     = YAW_DM_CAN_ID,
+                        .rx_id      = YAW_DM_MST_ID,
+                        .mode       = DmControlMode::MIT,
+                        .p_max      = YAW_DM_P_MAX,
+                        .v_max      = YAW_DM_V_MAX,
+                        .t_max      = YAW_DM_T_MAX,
+                    },
+                    cfg);
 }
 
 void BigYawMotors::Tick(float dt) {

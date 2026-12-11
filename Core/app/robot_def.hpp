@@ -305,25 +305,19 @@ inline constexpr float LOADER_ANGLE_MAX_OUT      = 500.0f;  // deg/s, 单发/三
 inline constexpr uint8_t FRICTION_L_MOTOR_ID     = 5;
 inline constexpr uint8_t FRICTION_R_MOTOR_ID     = 6;
 
-// 拨弹盘 DM4310 CAN 配置 (达妙上位机设定值, CAN2 总线)
-//   达妙速度模式 (手册 P8): 控制帧 ID = 0x200 + CAN_ID, 数据 4 字节 float 速度
-//   反馈帧 ID = Master ID (MST_ID)
+// 拨弹盘 DM4310 CAN 配置 (达妙上位机设定值, CAN2 总线, 速度模式)
+//   帧 ID 由 DmDriver 按模式推出 (DmFrameId): 速度模式控制帧与使能帧 = 0x200 + CAN_ID = 0x207
 //   已避开 CAN2 上 DJI 占用: 命令 0x200/0x1FF, 反馈 0x201~0x206
 inline constexpr uint32_t LOADER_DM_CAN_ID       = 0x07;  // 电机 CAN_ID (SlaveID)
 inline constexpr uint32_t LOADER_DM_MST_ID       = 0x17;  // 反馈 Master ID
-inline constexpr uint32_t LOADER_DM_TX_ID        = 0x200 + LOADER_DM_CAN_ID;  // 速度帧 0x207
-// 速度模式: 使能帧和控制帧都发到 0x200+CAN_ID (MIT 模式才用基础 CAN_ID)
-inline constexpr uint32_t LOADER_DM_CMD_ID       = LOADER_DM_TX_ID;  // 0x207
 
 // ======================== 大 Yaw DM4310 (CAN2, MIT 模式) ========================
 //   达妙上位机需设置: 控制模式 MIT, CAN_ID = 0x0A, MST_ID = 0x1A,
 //   PMAX = 3.14159, VMAX = 30, TMAX = 10 (改动时与下方常量同步)
-//   MIT 模式控制帧与使能帧都发到 CAN_ID
+//   MIT 模式控制帧与使能帧都发到 CAN_ID (DmFrameId)
 //   避开 CAN2 上 DJI 占用: 命令 0x1FE/0x1FF/0x200/0x2FE/0x2FF, 反馈 0x205~0x208
 inline constexpr uint32_t YAW_DM_CAN_ID        = 0x0A;
 inline constexpr uint32_t YAW_DM_MST_ID        = 0x1A;
-inline constexpr uint32_t YAW_DM_TX_ID         = YAW_DM_CAN_ID;
-inline constexpr uint32_t YAW_DM_CMD_ID        = YAW_DM_CAN_ID;
 inline constexpr float    YAW_DM_P_MAX         = 3.14159f;  // rad
 inline constexpr float    YAW_DM_V_MAX         = 30.0f;     // rad/s
 inline constexpr float    YAW_DM_T_MAX         = 10.0f;     // N·m
@@ -334,27 +328,23 @@ inline constexpr float    YAW_DM_T_MAX         = 10.0f;     // N·m
 //   二级 Pitch: MIT 模式,      CAN_ID 0x02, MST_ID 0x12, PMAX 3.14159, VMAX 30, TMAX 10
 //   一级 Pitch: 位置速度模式, CAN_ID 0x03, MST_ID 0x13, PMAX 3.14159, VMAX 30, TMAX 10,
 //              阻尼因子设为非 0 正数 (DM-J4310-2EC 手册 P6)
-// 帧 ID (手册 P7): MIT 控制帧 = CAN_ID; 位置速度控制帧 = 0x100 + CAN_ID; 反馈帧 = MST_ID
-// 使能/失能/清错帧 ID 与该模式控制帧相同 (达妙调试助手说明书; 本工程拨盘速度模式同此用法)
+// 发送帧 ID 由 DmDriver 按模式推出 (DmFrameId): 小 Yaw 0x01, 二级 Pitch 0x02, 一级 Pitch 0x103; 反馈帧 = MST_ID
 // 云台板 CAN2 已占用: 摩擦轮 0x1FF / 0x205 / 0x206, 拨盘 0x207 / 0x17
 // 单板 (ONE_BOARD) 时还有舵向 0x1FE / 0x205~0x208 与大 Yaw 0x0A / 0x1A, 均不冲突
 inline constexpr uint32_t SMALL_YAW_DM_CAN_ID  = 0x01;
 inline constexpr uint32_t SMALL_YAW_DM_MST_ID  = 0x11;
-inline constexpr uint32_t SMALL_YAW_DM_TX_ID   = SMALL_YAW_DM_CAN_ID;
 inline constexpr float    SMALL_YAW_DM_P_MAX   = 3.14159f;  // rad
 inline constexpr float    SMALL_YAW_DM_V_MAX   = 30.0f;     // rad/s
 inline constexpr float    SMALL_YAW_DM_T_MAX   = 10.0f;     // N·m
 
 inline constexpr uint32_t PITCH_DM_CAN_ID      = 0x02;      // 二级 Pitch
 inline constexpr uint32_t PITCH_DM_MST_ID      = 0x12;
-inline constexpr uint32_t PITCH_DM_TX_ID       = PITCH_DM_CAN_ID;
 inline constexpr float    PITCH_DM_P_MAX       = 3.14159f;  // rad
 inline constexpr float    PITCH_DM_V_MAX       = 30.0f;     // rad/s
 inline constexpr float    PITCH_DM_T_MAX       = 10.0f;     // N·m
 
 inline constexpr uint32_t PITCH1_DM_CAN_ID     = 0x03;      // 一级 Pitch
 inline constexpr uint32_t PITCH1_DM_MST_ID     = 0x13;
-inline constexpr uint32_t PITCH1_DM_TX_ID      = 0x100 + PITCH1_DM_CAN_ID;  // 0x103
 inline constexpr float    PITCH1_DM_P_MAX      = 3.14159f;  // rad, 仅用于解码反馈
 inline constexpr float    PITCH1_DM_V_MAX      = 30.0f;     // rad/s
 inline constexpr float    PITCH1_DM_T_MAX      = 10.0f;     // N·m

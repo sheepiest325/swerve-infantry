@@ -44,7 +44,7 @@ int16_t LastOutput(CAN_HandleTypeDef* handle, uint32_t std_id, uint8_t byte_offs
 float LastYawTorque() {
     for (auto it = test::SentCanFrames().rbegin();
          it != test::SentCanFrames().rend(); ++it) {
-        if (it->handle != &YAW_CAN_HANDLE || it->std_id != YAW_DM_TX_ID) continue;
+        if (it->handle != &YAW_CAN_HANDLE || it->std_id != YAW_DM_CAN_ID) continue;  // MIT 帧 ID = CAN_ID
         if (it->data[0] == 0xFF && it->data[1] == 0xFF && it->data[6] == 0xFF) continue;
         const uint16_t t = static_cast<uint16_t>(((it->data[6] & 0x0F) << 8) | it->data[7]);
         return mit_codec::UintToFloat(t, -YAW_DM_T_MAX, YAW_DM_T_MAX, 12);

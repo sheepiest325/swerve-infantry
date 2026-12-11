@@ -44,13 +44,13 @@ void ShootMotors::Init() {
             .max_out = LOADER_ANGLE_MAX_OUT,  // deg/s, 角度环输出即速度设定值
         };
 
-        DmDriverConfig drv_cfg{};
-        drv_cfg.can_handle = &LOADER_CAN_HANDLE;
-        drv_cfg.tx_id      = LOADER_DM_TX_ID;   // 0x207 速度控制帧
-        drv_cfg.rx_id      = LOADER_DM_MST_ID;  // 0x17  反馈帧
-        drv_cfg.cmd_id     = LOADER_DM_CMD_ID;  // 使能/零位帧
-        drv_cfg.mode       = DmControlMode::VELOCITY;
-        loader_ = new LoaderM(drv_cfg, cfg);
+        loader_ = new LoaderM(DmDriverConfig{
+                                  .can_handle = &LOADER_CAN_HANDLE,
+                                  .can_id     = LOADER_DM_CAN_ID,
+                                  .rx_id      = LOADER_DM_MST_ID,
+                                  .mode       = DmControlMode::VELOCITY,
+                              },
+                              cfg);
     }
 }
 

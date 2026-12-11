@@ -13,12 +13,12 @@ DmDriver::DmDriver(const DmDriverConfig& cfg)
       p_max_(cfg.p_max),
       v_max_(cfg.v_max),
       t_max_(cfg.t_max),
-      cmd_id_(cfg.cmd_id ? cfg.cmd_id : cfg.tx_id),
+      frame_id_(DmFrameId(cfg.mode, cfg.can_id)),
       tx_len_(cfg.mode == DmControlMode::VELOCITY ? 4 : 8) {
     // 创建 SAL CAN 实例
     sal::CanInstance::CanConfig can_cfg{};
     can_cfg.handle = cfg.can_handle;
-    can_cfg.tx_id = cfg.tx_id;
+    can_cfg.tx_id = frame_id_;
     can_cfg.rx_id = cfg.rx_id;
     can_cfg.rx_cbk = [this](uint8_t /*len*/) {
         // can_ 在 new 返回后才赋值, 回调在构造期间即已注册, 防窗口期空指针
@@ -98,7 +98,7 @@ void DmDriver::SendModeCmd(DmModeCmd cmd) {
     sal::CanMsg msg{};
     mit_codec::PackModeFrame(msg.data, static_cast<uint8_t>(cmd));
     msg.len = 8;           // 特殊帧固定 8 字节
-    msg.std_id = cmd_id_;  // 使能/零位帧发送 ID (可与控制帧 ID 不同)
+    msg.std_id = frame_id_;
     can_->CanTransmit(msg);
 }
 

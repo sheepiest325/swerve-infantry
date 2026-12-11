@@ -38,7 +38,7 @@ int16_t LastFrictionOutput(uint8_t byte_offset) {
 float LastLoaderVel() {
     for (auto it = test::SentCanFrames().rbegin();
          it != test::SentCanFrames().rend(); ++it) {
-        if (it->handle == &hcan2 && it->std_id == LOADER_DM_TX_ID) {
+        if (it->handle == &hcan2 && it->std_id == 0x200u + LOADER_DM_CAN_ID) {
             float v = 0;
             std::memcpy(&v, it->data, sizeof(float));
             return v;

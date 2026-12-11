@@ -13,20 +13,26 @@
 namespace {
 
 constexpr uint32_t CAN_ID = 0x05;
-constexpr uint32_t TX_ID  = 0x100 + CAN_ID;
+constexpr uint32_t TX_ID  = 0x105;  // 位置速度模式: 0x100 + CAN_ID
 
 DmDriver& PosVelDriver() {
     static DmDriver drv([] {
         DmDriverConfig cfg{};
         cfg.can_handle = &hcan1;
-        cfg.tx_id      = TX_ID;
+        cfg.can_id     = CAN_ID;
         cfg.rx_id      = 0x15;
-        cfg.cmd_id     = TX_ID;
         cfg.mode       = DmControlMode::POSITION_VELOCITY;
         cfg.v_max      = 30.0f;
         return cfg;
     }());
     return drv;
+}
+
+// 帧 ID 按手册取值: MIT = CAN_ID, 位置速度 = 0x100 + CAN_ID, 速度 = 0x200 + CAN_ID
+TEST(DmFrameId, PerMode) {
+    EXPECT_EQ(DmFrameId(DmControlMode::MIT, 0x0A), 0x0Au);
+    EXPECT_EQ(DmFrameId(DmControlMode::POSITION_VELOCITY, 0x03), 0x103u);
+    EXPECT_EQ(DmFrameId(DmControlMode::VELOCITY, 0x07), 0x207u);
 }
 
 const test::CanFrame* LastFrame(uint32_t std_id) {

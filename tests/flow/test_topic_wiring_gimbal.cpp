@@ -26,6 +26,12 @@ namespace {
 
 // flow 测试约束: 单二进制单次 init, 用例按声明顺序执行
 
+// 达妙发送帧 ID (手册 P7/P8): MIT = CAN_ID, 位置速度 = 0x100 + CAN_ID, 速度 = 0x200 + CAN_ID
+constexpr uint32_t SMALL_YAW_FRAME_ID = SMALL_YAW_DM_CAN_ID;
+constexpr uint32_t PITCH_FRAME_ID     = PITCH_DM_CAN_ID;
+constexpr uint32_t PITCH1_FRAME_ID    = 0x100 + PITCH1_DM_CAN_ID;
+constexpr uint32_t LOADER_FRAME_ID    = 0x200 + LOADER_DM_CAN_ID;
+
 int16_t LastOutput(CAN_HandleTypeDef* handle, uint32_t std_id, uint8_t byte_offset) {
     for (auto it = test::SentCanFrames().rbegin();
          it != test::SentCanFrames().rend(); ++it) {
@@ -49,7 +55,7 @@ bool IsModeFrame(const test::CanFrame& f) {
 float LastLoaderVel() {
     for (auto it = test::SentCanFrames().rbegin();
          it != test::SentCanFrames().rend(); ++it) {
-        if (it->handle == &LOADER_CAN_HANDLE && it->std_id == LOADER_DM_TX_ID &&
+        if (it->handle == &LOADER_CAN_HANDLE && it->std_id == LOADER_FRAME_ID &&
             !(it->data[0] == 0xFF && it->data[1] == 0xFF)) {
             float v = 0;
             std::memcpy(&v, it->data, sizeof(float));
@@ -72,10 +78,10 @@ float LastMitTorque(CAN_HandleTypeDef* handle, uint32_t tx_id, float t_max) {
     return 0;
 }
 float SmallYawTorque() {
-    return LastMitTorque(&SMALL_YAW_CAN_HANDLE, SMALL_YAW_DM_TX_ID, SMALL_YAW_DM_T_MAX);
+    return LastMitTorque(&SMALL_YAW_CAN_HANDLE, SMALL_YAW_FRAME_ID, SMALL_YAW_DM_T_MAX);
 }
 float PitchTorque() {
-    return LastMitTorque(&PITCH_CAN_HANDLE, PITCH_DM_TX_ID, PITCH_DM_T_MAX);
+    return LastMitTorque(&PITCH_CAN_HANDLE, PITCH_FRAME_ID, PITCH_DM_T_MAX);
 }
 constexpr float TORQUE_LSB = 2.0f * SMALL_YAW_DM_T_MAX / 4095.0f;
 static_assert(SMALL_YAW_DM_T_MAX == PITCH_DM_T_MAX, "TORQUE_LSB 两轴共用");
@@ -151,7 +157,7 @@ TEST(TopicWiringGimbal, Pitch1UncalibratedIsDisabledAndSilent) {
     gimbal_cmd_topic.Publish(MakeGyroCmd(0.0f, 0.0f));
     StepOnline(5);
     for (const auto& f : test::SentCanFrames()) {
-        if (f.handle == &PITCH_CAN_HANDLE && f.std_id == PITCH1_DM_TX_ID) {
+        if (f.handle == &PITCH_CAN_HANDLE && f.std_id == PITCH1_FRAME_ID) {
             EXPECT_TRUE(IsModeFrame(f)) << "uncalibrated pitch1 sent a position frame";
         }
     }
