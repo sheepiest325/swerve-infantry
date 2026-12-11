@@ -84,6 +84,7 @@ struct GimbalFeedData {
     float small_yaw_rel = 0;      // 小 Yaw 相对大 Yaw 夹角 (deg, 俯视逆时针正, ±180, 编码器)
     bool  yaw_online    = false;  // 小 Yaw 在线且闭环中; false 时 robot_task 目标跟随反馈,
                                   // small_yaw_rel 无效, 大 Yaw 卸力, 底盘不跟随
+    bool  pitch_online  = false;  // 二级 Pitch 在线且闭环中; false 时 robot_task 的 pitch 目标跟随反馈
 };
 
 static_assert(std::is_trivially_copyable_v<ChassisCmdData>);

@@ -34,44 +34,42 @@ void InjectCanRx(CAN_HandleTypeDef* hcan, uint32_t std_id, const uint8_t (&data)
 
 namespace sal {
 
-std::vector<CanInstance::CanPtr> CanInstance::instance_[CAN_DEV_NUM]{};
-CanInstance::FifoPtr CanInstance::fifo_ptr_[CAN_DEV_NUM]{};
-uint8_t CanInstance::can1_filter_idx_ = 0;
-uint8_t CanInstance::can2_filter_idx_ = 0;
-
+// 配置检查与 sal_can.cc 保持一致 (改那边时同步改这里), 让数据流测试也能发现
+// 板型组装里的 CAN 配置冲突
 CanInstance::CanInstance(const CanConfig& config)
     : handle_(config.handle),
-      tx_header_{},
-      tx_mailbox_(0),
       tx_id_(config.tx_id),
-      tx_len_(8),
-      tx_cbk_(config.tx_cbk),
-      fifo_timeout_us_(config.fifo_timeout_us),
       rx_id_(config.rx_id),
-      rx_data_{},
-      rx_cbk_(config.rx_cbk),
-      busy_cnt_(0),
-      wait_time_(0) {
+      rx_cbk_(config.rx_cbk) {
+    if (handle_ == nullptr) test::FakeSalConfigError("[sal::CanInstance] handle is nullptr");
+    if (tx_id_ > 0x7FF || rx_id_ > 0x7FF || tx_id_ == rx_id_ || !tx_id_ || !rx_id_)
+        test::FakeSalConfigError("[sal::CanInstance] invalid id");
+
+    uint8_t same_bus = 0;
+    for (const auto& e : Registry()) {
+        if (BusIndex(e.handle) != BusIndex(handle_)) continue;
+        if (e.rx_id == rx_id_) test::FakeSalConfigError("[sal::CanInstance] duplicate rx_id on same CAN bus");
+        ++same_bus;
+    }
+    // 真实实现里每个实例占一个过滤器组, 每条总线 14 组
+    if (same_bus >= MAX_INSTANCES_PER_BUS)
+        test::FakeSalConfigError("[sal::CanInstance] too many instances on one CAN bus");
+
     Registry().push_back({handle_, rx_id_, [this](const uint8_t* data, uint8_t len) {
-        std::memcpy(rx_data_, data, len);
-        if (rx_cbk_) rx_cbk_(len);
+        if (rx_cbk_) rx_cbk_(data, len);
     }});
 }
 
-void CanInstance::CanServiceInit() {}
-void CanInstance::CanAddFilter() {}
-
-bool CanInstance::CanTransmit(const CanMsg& msg, uint16_t) {
-    test::CanFrame f{handle_, tx_id_, {}};
+bool CanInstance::CanTransmit(const CanMsg& msg) {
+    if (msg.len > MX_CAN_MSG_LEN) test::FakeSalConfigError("[sal::CanInstance] tx frame len > 8");
+    test::CanFrame f{handle_, msg.std_id ? msg.std_id : tx_id_, {}};
     std::memcpy(f.data, msg.data, 8);
     test::SentCanFrames().push_back(f);
-    if (tx_cbk_) tx_cbk_();
     return true;
 }
 
-void CanInstance::CanFifoxCallback(CAN_HandleTypeDef*, uint32_t) {}
-void CanInstance::CanTxFinishCallback(CAN_HandleTypeDef*) {}
-void CanInstance::TxQueueFront(FifoPtr&) {}
-void CanInstance::PopQueueCallback(FifoPtr&) {}
+uint8_t CanInstance::BusIndex(const CAN_HandleTypeDef* handle) {
+    return handle->Instance == CAN1 ? 0 : 1;
+}
 
 }  // namespace sal

@@ -68,8 +68,7 @@ Core/module/                        ← 模块层 (纯组件, 换车不改)
 │   ├── motor.hpp                   # [已实现] Motor<D,C> 模板
 │   ├── motor_measure.hpp           # [已实现] 编码器多圈计数
 │   ├── driver/dji_driver.hpp/.cpp  # [已实现] DJI 电机驱动
-│   ├── controller/cascade_pid.hpp  # [已实现] 串级 PID
-│   └── controller/mit_passthrough.hpp # [已实现] MIT 直通
+│   └── controller/cascade_pid.hpp  # [已实现] 串级 PID
 │
 ├── remote/                         # [已实现] Remote<Protocol> 遥控器模板
 │   ├── remote.hpp                  # Remote<Protocol> + PublishFn 回调
@@ -77,7 +76,7 @@ Core/module/                        ← 模块层 (纯组件, 换车不改)
 │       ├── dt7_data.hpp            # Dt7Data 轻量数据结构 (供 Topic)
 │       └── dt7_protocol.hpp/.cpp   # DT7/DR16 DBUS 18 字节帧解析
 │
-├── referee/                        # 裁判系统协议解析 + UI 绘制 API
+├── referee/                        # 裁判系统协议解析
 │   └── referee.hpp/.cpp
 │
 ├── daemon/                         # [已实现] DaemonInstance 健康监测 (FSM + 时间戳)

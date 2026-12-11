@@ -56,7 +56,7 @@ bool IsOnline() const;                  // Daemon 在线判断
 构造时为前 `kRxFrames` 个 `CanInstance` 注册 ISR 回调:
 
 1. 按帧索引 `i` 计算 `rx_buf_` 中的偏移 `i * 8`
-2. `memcpy` 从 `CanInstance::RxData()` 写入对应位置
+2. `memcpy` 把回调参数里的帧数据写入对应位置
 3. 每帧到达都调用 `Daemon::Reload()` 喂狗
 
 接收无需所有帧同时到达, 各帧独立更新。

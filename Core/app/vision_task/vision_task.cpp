@@ -46,7 +46,7 @@ void VisionTaskStart() {
 
     static TaskManager vision_task({
         .name       = "vision",
-        .stack_size = 256,
+        .stack_size = 1024,
         .priority   = osPriorityAboveNormal,
         .period_ms  = 1,
 

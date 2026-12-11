@@ -61,27 +61,29 @@ SAL 层是对 STM32 片上外设的 C++ 封装，为上层 module 层提供统�
 ```cpp
 #include "sal_can.h"
 
-// 1. 在 module 类中持有 CAN 实例
+// 1. 在 module 类中持有 CAN 实例 (调度器启动前 new, 只建不删)
 class Motor {
-    sal::CANInstance can_;
+    sal::CanInstance* can_ = nullptr;
 
-    // 2. 接收回调
-    void OnCanRx(uint8_t len) {
-        // 解析 can_.rx_data_ 中的数据
+    // 2. 接收回调 (接收中断里调用): data 指向本帧数据, 回调返回后失效
+    void OnCanRx(const uint8_t* data, uint8_t len) {
+        // 解析 data
     }
 
 public:
-    Motor() : can_({
-        .handle = &hcan1,
-        .tx_id  = 0x200,
-        .rx_id  = 0x201,
-        .rx_cbk = [this](uint8_t len) { OnCanRx(len); },
-    }) {}
+    Motor() {
+        can_ = new sal::CanInstance({
+            .handle = &hcan1,
+            .tx_id  = 0x200,
+            .rx_id  = 0x201,  // 同一路 CAN 上重复时构造处停住
+            .rx_cbk = [this](const uint8_t* data, uint8_t len) { OnCanRx(data, len); },
+        });
+    }
 
-    void SendCmd(uint8_t *data) {
-        sal::can_msg_t msg;
+    void SendCmd(const uint8_t* data) {
+        sal::CanMsg msg{};
         memcpy(msg.data, data, 8);
-        can_.CANTransmit(msg);  // 自动进入 FIFO 排队发送
+        can_->CanTransmit(msg);  // 有空邮箱立即装入, 否则排队; 队列满返回 false, 不等待
     }
 };
 ```

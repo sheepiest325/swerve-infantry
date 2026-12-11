@@ -45,6 +45,9 @@ UartInstance::UartInstance(const UartConfig& config)
       tx_queue_mx_size_(config.queue_mx_size),
       tx_type_(config.tx_type),
       tx_cbk_(config.tx_cbk) {
+    // 与 sal_usart.cc 的同句柄查重保持一致 (改那边时同步改这里)
+    for (const UartPtr ins : instance_list_)
+        if (ins->handle_ == handle_) test::FakeSalConfigError("[sal::UartInstance] same UART handle registered twice");
     instance_list_.push_back(this);
     Registry().push_back({handle_, [this](const uint8_t* data, uint16_t len) {
         uint16_t n = len < UART_MX_RX_BUFFER_SIZE ? len : UART_MX_RX_BUFFER_SIZE;

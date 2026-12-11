@@ -101,7 +101,6 @@ CascadePidConfig cfg = {
     .speed_pid = {10.0f, 0.5f, 0.0f, 20.0f},
     .angle_pid = {20.0f, 0.0f, 0.5f, 500.0f},
     .loop_mode = loop_mode::ANGLE_SPEED,
-    .reverse = false
 };
 
 CascadePid controller(cfg);

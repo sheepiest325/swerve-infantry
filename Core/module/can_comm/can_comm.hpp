@@ -72,7 +72,7 @@ CanComm<TxData, RxData>::CanComm(const CanCommConfig& cfg) {
         can_cfg.rx_id  = cfg.base_rx_id + i;
 
         if (i < kRxFrames) {
-            can_cfg.rx_cbk = [this, i](uint8_t /*len*/) {
+            can_cfg.rx_cbk = [this, i](const uint8_t* data, uint8_t /*len*/) {
                 // ISR: 帧 0 到达意味着新一轮, 清除未完成的旧数据
                 if (i == 0 && rx_mask_ != 0) {
                     // 值初始化而非 memset: RxData 带默认成员初始化器,
@@ -85,7 +85,7 @@ CanComm<TxData, RxData>::CanComm(const CanCommConfig& cfg) {
                 uint8_t* dst = reinterpret_cast<uint8_t*>(&rx_staging_) + i * 8;
                 uint8_t n = (i == kRxFrames - 1)
                     ? static_cast<uint8_t>(sizeof(RxData) - i * 8) : 8;
-                std::memcpy(dst, instances_[i]->RxData(), n);
+                std::memcpy(dst, data, n);
 
                 // 位掩码记录, 全部帧到齐: SeqLock 提交
                 rx_mask_ |= (1u << i);

@@ -80,7 +80,7 @@ public:
     Motor(const DriverCfg& drv_cfg, const ControllerCfg& ctrl_cfg)
         : driver_(drv_cfg), controller_(ctrl_cfg) {}
 
-    /// 仅 Driver 配置（Controller 使用默认构造，如 MitPassthrough）
+    /// 仅 Driver 配置（Controller 使用默认构造）
     template <typename DriverCfg>
     explicit Motor(const DriverCfg& drv_cfg)
         : driver_(drv_cfg) {}

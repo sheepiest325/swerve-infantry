@@ -14,8 +14,6 @@ constexpr uint32_t KEY_START        = 0xCCCC;
 constexpr float REGISTER_UPDATE_TIMEOUT_MS = 50.0f;
 }  // namespace
 
-// IWDG、DBGMCU 是 CMSIS 把外设寄存器地址转成指针的宏, 整数转指针是访问寄存器的唯一方式
-// NOLINTBEGIN(performance-no-int-to-ptr)
 void Iwdg::StartWith(Setting setting) {
     DBGMCU->APB1FZ |= DBGMCU_APB1_FZ_DBG_IWDG_STOP;
 
@@ -36,6 +34,5 @@ void Iwdg::StartWith(Setting setting) {
 void Iwdg::Feed() {
     IWDG->KR = KEY_RELOAD;
 }
-// NOLINTEND(performance-no-int-to-ptr)
 
 }  // namespace sal

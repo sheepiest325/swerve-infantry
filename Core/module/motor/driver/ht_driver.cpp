@@ -8,23 +8,19 @@ uint8_t HtDriver::instance_count_ = 0;
 
 // ---- 构造函数 ----
 HtDriver::HtDriver(const HtDriverConfig& cfg) {
+    // 不在实例表里的电机 FlushAll 发不到, 只能停住
+    if (instance_count_ >= MAX_MOTORS)
+        DEBUG_DEADLOCK("[HtDriver] too many instances, raise MAX_MOTORS");
+
     // 创建 SAL CAN 实例
     sal::CanInstance::CanConfig can_cfg{};
     can_cfg.handle = cfg.can_handle;
     can_cfg.tx_id = cfg.tx_id;
     can_cfg.rx_id = cfg.rx_id;
-    can_cfg.rx_cbk = [this](uint8_t /*len*/) {
-        // can_ 在 new 返回后才赋值, 回调在构造期间即已注册, 防窗口期空指针
-        if (can_ != nullptr)
-            DecodeFeedback(can_->RxData());
-    };
+    can_cfg.rx_cbk = [this](const uint8_t* data, uint8_t /*len*/) { DecodeFeedback(data); };
 
     can_ = new sal::CanInstance(can_cfg);
-
-    // 注册到静态实例列表
-    if (instance_count_ < MAX_MOTORS) {
-        instances_[instance_count_++] = this;
-    }
+    instances_[instance_count_++] = this;
 
     // 使能电机 + 校准编码器
     SendModeCmd(HtModeCmd::MOTOR_MODE);

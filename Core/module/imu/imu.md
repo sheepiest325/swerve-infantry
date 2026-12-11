@@ -17,7 +17,6 @@
 void InsTask() {
     // 1. 配置 BMI088
     Bmi088Config cfg = {
-        .work_mode = Bmi088WorkMode::BLOCK_PERIODIC,
         .cali_mode = Bmi088CaliMode::ONLINE,
         .spi_handle = &hspi1,
         .acc_cs_port = GPIOA, .acc_cs_pin = GPIO_PIN_4,
@@ -74,12 +73,9 @@ void InsTask() {
 
 ## BMI088 驱动
 
-### 两种工作模式
+### 读取方式
 
-| 模式 | 说明 | 适用场景 |
-|------|------|----------|
-| `BLOCK_PERIODIC` | 阻塞轮询读取 | 简单应用，无 EXTI 引脚 |
-| `BLOCK_TRIGGER` | EXTI 触发 + ISR 内读取 | 高精度同步，推荐 |
+只有阻塞轮询: 任务里调用 `Acquire()`, 阻塞等 SPI 读完。传感器的数据就绪中断不映射到引脚。
 
 ### 关键数据结构
 
@@ -229,7 +225,6 @@ static Bmi088* imu = nullptr;  // 静态指针供其他地方访问
 void InsTaskStart() {
     // 配置（根据实际硬件修改引脚）
     Bmi088Config cfg = {
-        .work_mode = Bmi088WorkMode::BLOCK_PERIODIC,
         .cali_mode = Bmi088CaliMode::ONLINE,
         .spi_handle = &hspi1,
         .acc_cs_port = ACC_CS_GPIO_Port,

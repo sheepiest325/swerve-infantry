@@ -18,6 +18,12 @@ namespace sal
             LOGWARNING("[sal::UartInstance] check your rx_size, it's 0");
         if (config.rx_cbk == nullptr) // 不过发送没有回调比较有可能,就不提示了
             LOGWARNING("[sal::UartInstance] check your rx_cbk, it's nullptr");
+        // 中断回调按句柄只分发给一个实例; 同一串口两个实例同时发送时, HAL 返回 HAL_BUSY 拒绝后发的那个
+        for (const UartPtr ins : instance_list_)
+        {
+            if (ins->handle_ == config.handle)
+                DEBUG_DEADLOCK("[sal::UartInstance] same UART handle registered twice");
+        }
 
         // 初始化成员变量
         handle_ = config.handle;

@@ -44,7 +44,7 @@ bool RefereeIsOnline() { return false; }
 // ======================== 图传链路 (云台板, 921600) ========================
 // ISR 解码, 当前图传链路不发布到 Topic (按需扩展)
 
-#if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
+#if (defined(ONE_BOARD) || defined(GIMBAL_BOARD)) && defined(VIDEO_LINK_ENABLED)
 
 static referee::Referee* vl_ref = nullptr;
 static daemon::DaemonInstance* vl_daemon = nullptr;
@@ -66,7 +66,7 @@ void VideoLinkInit() {
     );
 }
 
-#else // CHASSIS_BOARD — 图传链路不在底盘板编译
+#else // 底盘板没有图传链路; 单板 / 云台板没打开 VIDEO_LINK_ENABLED
 
 void VideoLinkInit() {}
 
