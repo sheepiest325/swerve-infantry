@@ -32,7 +32,6 @@ CascadePidConfig pid_cfg = {
     .speed_pid = {.Kp = 10.0f, .Ki = 0.5f, .Kd = 0.0f, .MaxOut = 20.0f},
     .angle_pid = {.Kp = 20.0f, .Ki = 0.0f, .Kd = 0.5f, .MaxOut = 500.0f},
     .loop_mode = loop_mode::ANGLE_SPEED,  // 角度→速度级联
-    .reverse = false
 };
 
 // 3. 创建电机实例

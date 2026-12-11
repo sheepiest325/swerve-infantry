@@ -83,9 +83,10 @@ TEST(RobotTaskModes, StartRegistersAndInits) {
     ASSERT_EQ(test::TaskRegistry().size(), 1u);
     EXPECT_EQ(test::TaskRegistry()[0].name, "robot");
     test::RunTaskInit("robot");
-    // 小 Yaw 在线 (离线时目标跟随反馈, 见 YawOfflineTargetTracksFeed)
+    // 小 Yaw、二级 Pitch 在线 (离线时目标跟随反馈, 见 YawOfflineTargetTracksFeed / PitchOfflineTargetTracksFeed)
     GimbalFeedData feed{};
-    feed.yaw_online = true;
+    feed.yaw_online   = true;
+    feed.pitch_online = true;
     gimbal_feed_topic.Publish(feed);
 }
 
@@ -167,8 +168,9 @@ TEST(RobotTaskModes, StickIntegratesTargetWhenNoVision) {
 TEST(RobotTaskModes, VisionYawTakesShortArcInMultiTurnFrame) {
     // IMU 多圈 yaw 在 725° (单圈 5°), 视觉给单圈 10°: 目标 730°, 不得回到 10° 转两圈
     GimbalFeedData feed{};
-    feed.yaw_total  = 725.0f;
-    feed.yaw_online = true;
+    feed.yaw_total    = 725.0f;
+    feed.yaw_online   = true;
+    feed.pitch_online = true;
     gimbal_feed_topic.Publish(feed);
     g_vision_online = true;
     vision::VisionRxData v{};
@@ -185,8 +187,9 @@ TEST(RobotTaskModes, VisionYawTakesShortArcInMultiTurnFrame) {
 TEST(RobotTaskModes, YawOfflineTargetTracksFeed) {
     // 大 Yaw 掉线: 目标跟随反馈, 摇杆不累加; 恢复后从当前反馈起步
     GimbalFeedData feed{};
-    feed.yaw_total  = 123.0f;
-    feed.yaw_online = false;
+    feed.yaw_total    = 123.0f;
+    feed.yaw_online   = false;
+    feed.pitch_online = true;
     gimbal_feed_topic.Publish(feed);
     auto rc = MakeRc(SwitchPos::MID);
     rc.ch_r_x = 660;
@@ -199,11 +202,31 @@ TEST(RobotTaskModes, YawOfflineTargetTracksFeed) {
     EXPECT_NEAR(Gimbal().yaw, 123.0f - 1.0f, 1e-3f);
 }
 
+TEST(RobotTaskModes, PitchOfflineTargetTracksFeed) {
+    // 二级 Pitch 掉线: 目标跟随 IMU pitch, 摇杆不累加; 恢复后从当前反馈起步
+    GimbalFeedData feed{};
+    feed.pitch        = 10.0f;
+    feed.yaw_online   = true;
+    feed.pitch_online = false;
+    gimbal_feed_topic.Publish(feed);
+    auto rc = MakeRc(SwitchPos::MID);
+    rc.ch_r_y = 660;  // 满杆上推: 抬头 PITCH_SENSITIVITY deg/s
+    PublishRcAndStep(rc);
+    PublishRcAndStep(rc);
+    EXPECT_NEAR(Gimbal().pitch, 10.0f, 1e-3f);
+
+    feed.pitch_online = true;
+    gimbal_feed_topic.Publish(feed);
+    PublishRcAndStep(rc);
+    EXPECT_NEAR(Gimbal().pitch, 10.0f + PITCH_SENSITIVITY * 0.005f, 1e-3f);  // robot_task 5 ms 一拍
+}
+
 TEST(RobotTaskModes, ChassisCmdCarriesStickAndSmallYaw) {
     // 小 Yaw 相对角与闭环状态原样转给底盘 (双板时经 comm_task 送到底盘板)
     GimbalFeedData feed{};
     feed.small_yaw_rel = 12.5f;
     feed.yaw_online    = true;
+    feed.pitch_online  = true;
     gimbal_feed_topic.Publish(feed);
 
     auto rc = MakeRc(SwitchPos::UP);

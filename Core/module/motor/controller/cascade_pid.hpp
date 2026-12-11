@@ -19,7 +19,6 @@ struct CascadePidConfig {
     PidConfig speed_pid{};
     PidConfig angle_pid{};
     uint8_t loop_mode = loop_mode::SPEED;
-    bool reverse = false;
     FeedbackOverride feedback_override{};
 };
 
@@ -45,14 +44,12 @@ public:
         : speed_pid_(cfg.speed_pid)
         , angle_pid_(cfg.angle_pid)
         , loop_mode_(cfg.loop_mode)
-        , reverse_(cfg.reverse)
         , fb_override_(cfg.feedback_override) {}
 
     void Init(const CascadePidConfig& cfg) {
         speed_pid_.Init(cfg.speed_pid);
         angle_pid_.Init(cfg.angle_pid);
         loop_mode_ = cfg.loop_mode;
-        reverse_ = cfg.reverse;
         fb_override_ = cfg.feedback_override;
     }
 
@@ -62,12 +59,8 @@ public:
     /// @param dt      时间间隔(s)
     /// @return 控制量（电流/电压指令）
     float Compute(const CascadeRef& ref, const MotorMeasure& measure, float dt) {
-        float target = ref.target;
-        float ff = ref.feedforward;
-        if (reverse_) {
-            target = -target;
-            ff = -ff;
-        }
+        const float target = ref.target;
+        const float ff = ref.feedforward;
 
         float output = target;
 
@@ -109,6 +102,5 @@ private:
     PidController speed_pid_{};
     PidController angle_pid_{};
     uint8_t loop_mode_ = loop_mode::SPEED;
-    bool reverse_ = false;
     FeedbackOverride fb_override_{};
 };

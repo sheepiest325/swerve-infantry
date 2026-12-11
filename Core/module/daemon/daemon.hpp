@@ -1,5 +1,7 @@
 #pragma once
 
+#include "xTools.hpp"
+
 #include <cstdint>
 
 namespace daemon {
@@ -45,9 +47,10 @@ public:
           on_recover_(cfg.on_recover),
           owner_(cfg.owner)
     {
-        if (count_ < MAX_INSTANCES) {
-            instances_[count_++] = this;
-        }
+        // 不在实例表里的不会被 TickAll 推进, 在线状态永远不变, 只能停住
+        if (count_ >= MAX_INSTANCES)
+            DEBUG_DEADLOCK("[daemon::DaemonInstance] too many instances, raise MAX_INSTANCES");
+        instances_[count_++] = this;
     }
 
     /// 喂狗 (ISR 安全: 单次 32-bit 原子写, 无 RMW)

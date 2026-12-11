@@ -30,14 +30,6 @@
 #define IMU_GYRO_CS_PORT    CS1_GYRO_GPIO_Port
 #define IMU_GYRO_CS_PIN     CS1_GYRO_Pin
 
-// 加速度计 EXTI: PC4
-#define IMU_ACC_INT_PORT    INT_ACC_GPIO_Port
-#define IMU_ACC_INT_PIN     INT_ACC_Pin
-
-// 陀螺仪 EXTI: PC5
-#define IMU_GYRO_INT_PORT   INT_GYRO_GPIO_Port
-#define IMU_GYRO_INT_PIN    INT_GYRO_Pin
-
 // 加热器 PWM: TIM10 CH1, PF6
 #define IMU_HEAT_TIM        htim10
 #define IMU_HEAT_CHANNEL    TIM_CHANNEL_1
@@ -63,7 +55,10 @@ inline constexpr float IMU_PRE_G_NORM           = 9.8909f;  // m/s², 静止时�
 // ======================== 裁判系统 ========================
 
 #define REFEREE_UART_HANDLE      huart6  // 常规链路 (底盘板, 115200)
-#define VIDEO_LINK_UART_HANDLE   huart1  // 图传链路 (云台板, 921600)
+// 图传链路 (单板 / 云台板, 921600), 和日志共用 huart1, 打开前先注释掉 LOG_UART_HANDLE.
+// 默认关: 解出的数据目前没有使用方
+// #define VIDEO_LINK_ENABLED
+#define VIDEO_LINK_UART_HANDLE   huart1
 
 // ======================== 视觉通信 ========================
 
@@ -395,11 +390,12 @@ inline constexpr uint16_t VIDEO_LINK_TIMEOUT_TICKS = 30;  // 图传链路, 来�
 inline constexpr uint16_t VISION_TIMEOUT_TICKS     = 50;  // 视觉上位机; 离线后不再接管云台, 来源未记录
 
 // ======================== 日志串口 ========================
-// 注意: LOG 与 VOFA 共用串口, 由用户保证分时使用
+// huart1 只能给一个用途: 日志、图传链路 (VIDEO_LINK_ENABLED)、视觉串口 (VISION_USE_UART)、VOFA (VOFA_ENABLED).
+// 同一串口注册两次会在启动时停住 (sal::UartInstance). 注释掉下面这行就不输出日志
 #define LOG_UART_HANDLE     huart1
 
 // ======================== VOFA 调试绘图 ========================
-// 注意: VOFA 与视觉共用 huart1, 二选一
+// 用 huart1 时先注释掉 LOG_UART_HANDLE, 见上
 // #define VOFA_ENABLED
 // #define VOFA_UART_HANDLE    huart1
 

@@ -29,4 +29,8 @@ void AdvanceTimeMs(uint32_t ms);
 // 清空收发记录 (不清实例注册表; SAL 实例生命周期为全局)
 void ResetFakeRecords();
 
+// 假 SAL 里真实实现会 DEBUG_DEADLOCK 的配置错误: 打印后退出进程.
+// 不用 DEBUG_DEADLOCK 本身, 因为测试里 PrintLog 没有串口, 会在死循环里卡到 ctest 超时
+[[noreturn]] void FakeSalConfigError(const char* msg);
+
 }  // namespace test

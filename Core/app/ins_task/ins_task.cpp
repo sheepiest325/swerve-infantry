@@ -33,10 +33,6 @@ void InsTaskStart() {
     bmi_cfg.acc_cs_pin     = IMU_ACC_CS_PIN;
     bmi_cfg.gyro_cs_port   = IMU_GYRO_CS_PORT;
     bmi_cfg.gyro_cs_pin    = IMU_GYRO_CS_PIN;
-    bmi_cfg.acc_int_port   = IMU_ACC_INT_PORT;
-    bmi_cfg.acc_int_pin    = IMU_ACC_INT_PIN;
-    bmi_cfg.gyro_int_port  = IMU_GYRO_INT_PORT;
-    bmi_cfg.gyro_int_pin   = IMU_GYRO_INT_PIN;
     // NOLINTEND(performance-no-int-to-ptr)
 
     bmi_cfg.heat_pid_config.kp             = IMU_HEAT_KP;

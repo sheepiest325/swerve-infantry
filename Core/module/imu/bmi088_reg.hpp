@@ -41,6 +41,7 @@ inline constexpr uint8_t ACC_INT1_GPIO_LOW      = 0x00;  // bit1=0
 
 inline constexpr uint8_t INT_MAP_DATA          = 0x58;
 inline constexpr uint8_t ACC_INT1_DRDY_INT      = 0x04;  // bit2
+inline constexpr uint8_t ACC_INT_MAP_NONE       = 0x00;  // 不映射任何中断
 
 inline constexpr uint8_t ACC_PWR_CONF          = 0x7C;
 inline constexpr uint8_t ACC_PWR_ACTIVE_MODE    = 0x00;
@@ -98,6 +99,7 @@ inline constexpr uint8_t GYRO_INT3_GPIO_LOW     = 0x00;  // bit0=0
 
 inline constexpr uint8_t GYRO_INT3_INT4_IO_MAP   = 0x18;
 inline constexpr uint8_t GYRO_DRDY_IO_INT3      = 0x01;
+inline constexpr uint8_t GYRO_INT_MAP_NONE      = 0x00;  // INT3 / INT4 都不映射
 
 // ========================= 灵敏度常量 =========================
 

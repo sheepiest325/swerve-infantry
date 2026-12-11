@@ -163,9 +163,12 @@ static void RobotTick() {
         pitch_target = math::Clamp(pitch_target, PITCH_MIN_ANGLE, PITCH_MAX_ANGLE);
     }
 
-    // 小 Yaw 无有效反馈 (未上电/掉线) 时目标跟随反馈, 恢复后从当前位置起步不突跳
+    // 小 Yaw / 二级 Pitch 不出力 (未上电/掉线) 时目标跟随反馈, 恢复后从当前位置起步不突跳
     if (!feed.yaw_online) {
         yaw_target = feed.yaw_total;
+    }
+    if (!feed.pitch_online) {
+        pitch_target = feed.pitch;
     }
 
     last_mode = mode;

@@ -4,7 +4,7 @@
 
 每条写清：现象、位置、依据（核实到哪一步）。"已核实"指对照代码确认过，不等于上板测过。
 
-最近更新：2026-12-11，依据是对 `main`（e4e6cc0）及架构重构分支的代码审查、CI 加固分支新增的测试和栈检查，以及已知问题修复分支。
+最近更新：2026-12-11，依据是对 `main`（e4e6cc0）及架构重构分支的代码审查、CI 加固分支新增的测试和栈检查、已知问题修复分支，以及 CAN 发送与配置检查分支。
 
 ## 影响实车行为
 
@@ -33,29 +33,32 @@
 - 云台板 6 个任务的 `stack_size` 合计 1792，实际栈合计 28672 字节，都从 FreeRTOS 堆分配，堆总大小 40960 字节。
 - `.github/scripts/check_stack_usage.py` 按实际分配值比较。改 `TaskManager` 换算时要同步改脚本，脚本会核对 `TaskManager.hpp` 里那一行。
 
+### CAN bus-off 后不恢复（评审指出，未核实）
+
+- `Src/can.c` 里 `AutoBusOff = DISABLE`，也没有 CAN 错误回调，bus-off 后不会自动恢复。这时 3 个发送邮箱一直占着，`CanTransmit` 队列满后返回 false 并计入 `tx_drop_cnt_`，不再阻塞控制周期。
+
+## SAL 内部
+
+- UART、SPI、I2C、GPIO、PWM 的实例表是 `std::vector`，构造时 `push_back` 和中断回调遍历之间没有互斥，扩容时中断可能读到已释放的内存。按 `robot.cpp` 现在的初始化顺序，这几类实例都在第一个任务创建之后才建（那时中断已被屏蔽到调度器启动），推断不会触发；CAN 的实例在底盘板上是第一个任务创建前建的，已改成定长数组（已核实代码，未上板）。
+- `sal_can.cc` 的 `CanFifoxCallback` 不检查 `HAL_CAN_GetRxMessage` 的返回值，失败时用未初始化的帧头匹配实例（已核实代码；正常情况下 FIFO 非空才进这个中断，未见触发）。
+
 ## 评审指出、尚未核实
 
 以下来自 2026-12-10 的代码评审，我没有逐条对照代码或上板确认。
 
-- CAN 总线无应答时，`sal_can.cc` 的 `CanTransmit` 在 FIFO 满后每次忙等 300 µs 再返回 false，云台板每拍发 4 次约 1.2 ms，超过 1 ms 周期；返回值所有调用方都不看，`busy_cnt_` 从不递增。
-- `sal_can.cc` 先 `push` 再写 `back().instance`，发送完成中断落在两句之间会取到空 `instance`；`LoopQueue::size_` 在任务和中断里都改，没有互斥。
-- `Src/can.c` 里 `AutoBusOff = DISABLE`，也没有 CAN 错误回调，bus-off 后不会自动恢复。
-- `CanComm` 接收回调没有判断 `instances_[i]` 是否已赋值（`can_comm.hpp`）。
-- `DmDriver` 实例超过 4 个时，多出的不进 `instances_`，不动也不报错。
 - 底盘板 comm_task 每 10 ms 无条件发布 `chassis_cmd_topic`，BigYawMotors 把每次发布都当成新命令重算目标，两板周期不同步时目标可能多走约 2.3°。
-- `dji_driver.cpp`、`lk_driver.cpp` 在 module 里用 `extern` 引用 CubeMX 的 `hcan1`。
 
 ## 没有使用方的代码
 
 - 模块：`HtDriver`、`LkDriver`、`MpcTracker`、`MitPassthrough`、`PowerLimiter` 和 `Rls2`、`KalmanFilter`、`RefereeUi` 在 app 里没有实例；motor_task 每拍仍调用 Ht、Lk 的 `FlushAll`。
-- Topic：`chassis_feed_topic` 没有订阅者；`board_comm_topic` 在底盘板上没有订阅者。
-- 字段：`Chassis2GimbalData` 里云台板只读热量、热量上限、机器人 ID、实测弹速、功率上限、缓冲能量和 `referee_online`，其余字段没有读取方。
-- `sal_can.h` 的 `CanInstance` 成员：`tx_len_`、`busy_cnt_`、`wait_time_` 在 `sal_can.cc` 里没有读写；`fifo_timeout_us_` 只赋值不读取，`CanTransmit` 用的是参数 `block_timeout_us`（已核实）。
+- Topic：`chassis_feed_topic` 固件里没有订阅者，宿主机测试 `test_topic_wiring` 靠它观察小陀螺和跟随的 `wz`；`board_comm_topic` 在底盘板上没有订阅者。
+- 字段：`Chassis2GimbalData` 里云台板只读热量、热量上限、机器人 ID、实测弹速、功率上限、缓冲能量和 `referee_online`，其余字段（42mm 热量、冷却值、等级、`power_output`、允许发弹量、金币、比赛阶段、增益、哨兵信息）没有读取方。删字段要两板同步重烧，按 CLAUDE.md 不为删单个字段改线协议，等有别的协议改动时一起删。
 
 ## 文档与代码不一致
 
 - `Core/app/ARCHITECTURE.md`、`Core/app/README.md` 大面积过时（`cmd_task`、麦轮 `chassis.cpp`、双板通信"未来扩展"、已删除的 `ShootFeedData` 和 `GetRemote()` 等）。
-- `Core/module/can_comm/can_comm.md` 示例用 `chassis2gimbal_topic`，`Core/module/topic.md` 示例用 `imu_topic`，`Core/module/vision/vision.md` 示例用已删除的 `VisionSetMode()` / `VisionSetAimingLock()`，代码里都不存在（已核实）。
+- `Core/module/can_comm/can_comm.md` 示例用 `chassis2gimbal_topic`，`Core/module/topic.md` 示例用 `imu_topic`，`Core/module/vision/vision.md` 示例用已删除的 `VisionSetMode()` / `VisionSetAimingLock()` / `VisionComm::Recv()`，`Core/module/remote/remote.md` 示例用已删除的 `Remote::ReadSnapshot()`，代码里都不存在（已核实）。
+- `CLAUDE.md`"并发与内存约束"第 3 条还写"回调里先判断持有的指针是否已赋值（见 `DjiDriver` 构造函数）"；CAN 接收回调现在直接传帧数据，驱动里已没有这个判断。
 - `Core/module/module.md` 是空文件（已核实）。
 - 大多数 module 目录同时有 `README.md` 和 `xxx.md`，内容重叠。
 - `motor_task/README.md` 写拨盘切换 SPEED / ANGLE_SPEED，代码是 OPEN / ANGLE（评审指出）。

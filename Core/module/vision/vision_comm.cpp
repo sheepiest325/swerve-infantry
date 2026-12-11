@@ -1,8 +1,6 @@
 #include "vision_comm.hpp"
 #include "vision_protocol.hpp"
 
-#define VISION_COMPILER_BARRIER() __asm volatile("" ::: "memory")
-
 namespace vision {
 
 VisionComm::VisionComm(const VisionConfig& cfg, PublishCallback on_publish)
@@ -49,12 +47,6 @@ void VisionComm::OnReceive(uint8_t* buf, uint16_t len) {
     VisionRxData curr{};
     if (!DecodeRxFrame(buf, curr)) return;
 
-    ++seq_;
-    VISION_COMPILER_BARRIER();
-    rx_data_ = curr;
-    VISION_COMPILER_BARRIER();
-    ++seq_;
-
     if (on_publish_) on_publish_(curr);
 }
 
@@ -66,7 +58,5 @@ void VisionComm::SendRaw(uint8_t* buf, uint16_t len) {
 
     if (uart_) uart_->UartSend(buf, len);
 }
-
-#undef VISION_COMPILER_BARRIER
 
 } // namespace vision

@@ -37,12 +37,15 @@
 static_assert(std::is_trivially_copyable_v<InsData>);
 static_assert(std::is_trivially_copyable_v<remote::Dt7Data>);
 static_assert(std::is_trivially_copyable_v<QuaternionEkfOutput>);
+// sizeof 要求类型完整, 用来让没有实例的模块也随固件一起编译; 比较本身恒真, 不是 clang-tidy 担心的误写
+// NOLINTBEGIN(bugprone-sizeof-expression)
 static_assert(sizeof(QuaternionEkf) > 0);
 static_assert(sizeof(Ins) > 0);
 static_assert(sizeof(PowerLimiter) > 0);
 static_assert(sizeof(Rls2) > 0);
 static_assert(sizeof(referee::RefereeParser) > 0);
 static_assert(sizeof(referee::RefereeUi) > 0);
+// NOLINTEND(bugprone-sizeof-expression)
 
 using DjiCascadeMotor = Motor<DjiDriver, CascadePid>;
 using DjiMitMotor     = Motor<DjiDriver, MitPassthrough>;
@@ -54,7 +57,9 @@ using Dt7Remote       = remote::Remote<remote::Dt7Protocol>;
 // ============================================================
 
 extern "C" void RobotInit() {
+#ifdef LOG_UART_HANDLE
     BSPLogInit(&LOG_UART_HANDLE);
+#endif
 
 #if defined(ONE_BOARD)
     // 单板: 全部任务, 无需双板通信
