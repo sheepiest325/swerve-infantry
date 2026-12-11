@@ -122,7 +122,7 @@ HAL / CMSIS / FreeRTOS / CMSIS-DSP
 ```bash
 # 固件。板型通过 -D 注入；不注入时 robot_def.hpp 里的默认值生效
 cmake -B build -G Ninja -DCMAKE_C_FLAGS=-DONE_BOARD -DCMAKE_CXX_FLAGS=-DONE_BOARD
-cmake --build build        # -Wall -Werror, 零警告要求
+cmake --build build        # -Wall -Werror, Core/ 另开 -Wextra, 零警告要求
 
 # 宿主机单测（GoogleTest，与 CI 相同）
 cmake -B build-tests -S tests
@@ -130,7 +130,15 @@ cmake --build build-tests -j
 ctest --test-dir build-tests --output-on-failure
 ```
 
-CMake glob 自动收录 `Core/` 下所有 `.cpp/.cc`，新增文件需重新 `cmake -B build` 配置。CI（`.github/workflows/ci.yml`）跑宿主机单测、三板型固件编译、内存占用检查（任一区域超过 90% 失败）、对改动文件的增量 clang-tidy。
+CMake glob 自动收录 `Core/` 下所有 `.cpp/.cc`，新增文件需重新 `cmake -B build` 配置。
+
+CI（`.github/workflows/ci.yml`）对每次推送和 PR 跑：
+
+- 宿主机单测：GCC、Clang、Clang + ASan/UBSan 各一遍；
+- 三板型固件编译、内存占用检查（任一区域超过 90% 失败）；
+- 任务栈用量检查（`.github/scripts/check_stack_usage.py`）：按 GCC 调用图算每个任务最深调用链的栈帧之和，超出分配就失败。输出里"未计入"的库函数和函数指针调用不在这个数里，要靠余量覆盖；
+- 三个板型各一遍、只查改动文件的增量 clang-tidy；
+- PR 另查分支是否已包含目标分支的最新提交。
 
 ## 测试
 
@@ -234,10 +242,11 @@ float class_ = 0;         // class 是关键字
 示例: `✨ feat(imu): 移植 BMI088 驱动模块`
 
 - 新功能和改动在分支上做，开 PR 合入 `main`，不直接往 `main` 提交或推送。
-- 测完且没有问题才合入：
-  - CI 全部通过（宿主机单测、三板型固件编译、内存占用检查、clang-tidy）；
+- 测完且没有问题才合入，点合入的人逐条核对：
+  - CI 每一项都通过。改动之前就存在的问题报出来也算失败：在本 PR 里修掉，或者先单开 PR 修掉、合入后再合并进本分支，不以"老问题"为由合入；
+  - 分支已合并目标分支的最新提交，合并之后 CI 重新跑完且通过。PR 页面提示分支落后时，先 `git merge origin/main` 并推送，等 CI 跑完再合入；
   - 涉及电机或机构行为的，按"工作原则"里的验证阶梯测到能验证这次改动的那一级；
-  - PR 描述写明测到哪一级、结果是什么。没测完或测出问题的不合入。
+  - PR 描述按 `.github/pull_request_template.md` 填，写明测到哪一级、结果是什么。没测完或测出问题的不合入。
 - 不添加 `Co-Authored-By` 或 AI 工具标识。
 - 不强制推送（`--force`、`--force-with-lease` 都不用）。已推送的分支只往后加提交，同步用 `git merge`。
 - push、开 PR 前先确认。
