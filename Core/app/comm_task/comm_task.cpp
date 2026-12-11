@@ -5,6 +5,7 @@
 
 #include "can_comm.hpp"
 #include "robot_topics.hpp"
+#include "referee_task.hpp"
 #include "TaskManager.hpp"
 
 static CanComm<BoardCommTxData, BoardCommRxData>* comm;
@@ -44,7 +45,8 @@ void CommTaskStart() {
 
 #if defined(CHASSIS_BOARD)
             // 底盘板 → 云台板: 裁判系统数据转发
-            referee::RefereeData ref{};
+            // static: 保留最近一帧, 下面还原底盘命令时取功率数据
+            static referee::RefereeData ref{};
             if (ref_reader->Read(ref)) {
                 // 功率热量
                 tx.buffer_energy          = ref.power_heat.buffer_energy;
@@ -95,15 +97,21 @@ void CommTaskStart() {
 #if defined(CHASSIS_BOARD)
             // 底盘板 chassis_cmd_topic 的唯一发布者. 通信断开 → ZERO_FORCE (底盘与大 Yaw 卸力);
             // 在线但本拍 SeqLock 碰撞 → 保持上一帧
-            static ChassisCmdData ccmd{};
+            static ChassisCmdData from_gimbal{};
             if (!comm->IsOnline()) {
-                ccmd = ChassisCmdData{};
+                from_gimbal = ChassisCmdData{};
             } else if (got) {
-                ccmd.mode             = rx.chassis_mode;
-                ccmd.vx               = rx.vx;
-                ccmd.vy               = rx.vy;
-                ccmd.small_yaw_rel    = rx.small_yaw_rel;
-                ccmd.small_yaw_online = (rx.small_yaw_online != 0);
+                from_gimbal.mode             = rx.chassis_mode;
+                from_gimbal.vx               = rx.vx;
+                from_gimbal.vy               = rx.vy;
+                from_gimbal.small_yaw_rel    = rx.small_yaw_rel;
+                from_gimbal.small_yaw_online = (rx.small_yaw_online != 0);
+            }
+            // 功率数据不经双板通信, 取本板裁判系统; 裁判离线时保持 ChassisCmdData 默认值 (同 robot_task)
+            ChassisCmdData ccmd = from_gimbal;
+            if (RefereeIsOnline()) {
+                ccmd.power_limit   = static_cast<float>(ref.robot_status.chassis_power_limit);
+                ccmd.buffer_energy = static_cast<float>(ref.power_heat.buffer_energy);
             }
             chassis_cmd_topic.Publish(ccmd);
 #endif
