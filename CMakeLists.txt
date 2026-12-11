@@ -80,6 +80,9 @@ file(GLOB_RECURSE SOURCES
     "Core/*.cc"
     "ExtLibs/MatrixRobotics/*.cpp"
 )
+# Core/ 是自己写的代码, 比 CubeMX 生成和第三方源多开 -Wextra
+file(GLOB_RECURSE CORE_SOURCES "Core/*.cpp" "Core/*.cc")
+set_source_files_properties(${CORE_SOURCES} PROPERTIES COMPILE_OPTIONS -Wextra)
 
 # 汇编文件路径
 set(ASM_SOURCES

@@ -10,20 +10,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # 宿主机测试: GCC、Clang 各编一遍 (两边告警集不同), 再用 Clang 开 ASan + UBSan 跑一遍
   host-test:
+    name: host-test (${{ matrix.variant }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: gcc
+            cxx: g++
+            flags: ""
+          - variant: clang
+            cxx: clang++
+            flags: ""
+          - variant: asan-ubsan
+            cxx: clang++
+            flags: "-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
     steps:
       - uses: actions/checkout@v4
 
+      # 缓存里有编好的 gtest 目标文件, 按编译器和选项分开
       - name: Cache GoogleTest
         uses: actions/cache@v4
         with:
           path: build-tests/_deps
-          key: gtest-${{ hashFiles('tests/CMakeLists.txt') }}
-          restore-keys: gtest-
+          key: gtest-${{ matrix.variant }}-${{ hashFiles('tests/CMakeLists.txt') }}
+          restore-keys: gtest-${{ matrix.variant }}-
 
       - name: Configure
-        run: cmake -B build-tests -S tests
+        run: >
+          cmake -B build-tests -S tests
+          -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+          "-DCMAKE_CXX_FLAGS=${{ matrix.flags }}"
+          "-DCMAKE_EXE_LINKER_FLAGS=${{ matrix.flags }}"
 
       - name: Build
         run: cmake --build build-tests -j
@@ -43,14 +63,21 @@ jobs:
       - name: Install ARM Toolchain
         run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi ninja-build
 
+      # -fcallgraph-info=su 给每个编译单元多输出一份带栈帧大小的调用图 (.ci), 不改变生成的固件
       - name: Configure
         run: >
           cmake -B build -G Ninja
-          -DCMAKE_C_FLAGS=-D${{ matrix.board }}
-          -DCMAKE_CXX_FLAGS=-D${{ matrix.board }}
+          "-DCMAKE_C_FLAGS=-D${{ matrix.board }} -fcallgraph-info=su"
+          "-DCMAKE_CXX_FLAGS=-D${{ matrix.board }} -fcallgraph-info=su"
 
       - name: Build
         run: set -o pipefail && cmake --build build 2>&1 | tee build.log
+
+      - name: Check task stack usage
+        run: |
+          set -o pipefail
+          echo "## ${{ matrix.board }} 任务栈" >> "$GITHUB_STEP_SUMMARY"
+          python3 .github/scripts/check_stack_usage.py build . | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -105,9 +132,15 @@ jobs:
           sys.exit(1 if failed else 0)
           EOF
 
-  # 增量 clang-tidy: 只查本次改动的 Core/ 源文件, 规则集从小起步 (设计第 7 节)
+  # 增量 clang-tidy: 只查本次改动的 Core/ 源文件, 规则集从小起步 (设计第 7 节).
+  # 各板型用 #if 裁掉的代码不同, 按板型各查一遍
   clang-tidy:
+    name: clang-tidy (${{ matrix.board }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [ONE_BOARD, CHASSIS_BOARD, GIMBAL_BOARD]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -117,18 +150,27 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi ninja-build clang-tidy
 
       - name: Configure (生成 compile_commands.json)
-        run: cmake -B build -G Ninja
+        run: >
+          cmake -B build -G Ninja
+          -DCMAKE_C_FLAGS=-D${{ matrix.board }}
+          -DCMAKE_CXX_FLAGS=-D${{ matrix.board }}
 
+      # PR: 与目标分支的分叉点比较. push: 与这次推送前的分支头比较;
+      # 新分支第一次推送时 before 全为 0, 改为与 main 的分叉点比较
       - name: Collect changed Core files
         id: changed
+        env:
+          BEFORE: ${{ github.event.before }}
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE="origin/${{ github.base_ref }}"
+            RANGE="origin/${{ github.base_ref }}...HEAD"
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            RANGE="$BEFORE..HEAD"
           else
-            BASE="origin/main"
+            RANGE="origin/main...HEAD"
           fi
-          git fetch origin main --quiet || true
-          git diff --name-only --diff-filter=ACMR "$BASE"...HEAD -- 'Core/**/*.cpp' 'Core/**/*.cc' > changed.txt || true
+          echo "Diff range: $RANGE"
+          git diff --name-only --diff-filter=ACMR "$RANGE" -- 'Core/**/*.cpp' 'Core/**/*.cc' > changed.txt
           echo "count=$(grep -c . changed.txt || true)" >> "$GITHUB_OUTPUT"
           echo "Changed files:"; cat changed.txt
 
@@ -145,3 +187,20 @@ jobs:
           xargs -a changed.txt clang-tidy -p build \
             --checks='-*,bugprone-*,concurrency-*,performance-*' \
             --warnings-as-errors='*' $EXTRA_ARGS
+
+  # PR 分支要先合并目标分支的最新提交再跑 CI (CLAUDE.md 提交规范).
+  # 目标分支在 CI 跑完之后又有新提交时这里不会自动重跑, 合入前还要看 PR 页面是否提示分支落后
+  up-to-date:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check branch contains latest base
+        run: |
+          if ! git merge-base --is-ancestor "origin/${{ github.base_ref }}" "${{ github.event.pull_request.head.sha }}"; then
+            echo "分支没有包含 ${{ github.base_ref }} 的最新提交: git fetch && git merge origin/${{ github.base_ref }} 后再推送"
+            exit 1
+          fi
