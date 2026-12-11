@@ -13,11 +13,11 @@ RoboMaster 舵轮步兵电控固件：STM32F407 + FreeRTOS + C++17，单片机�
 5. **失败要看得见。** 硬件初始化失败时降级并让上层知道（例如 IMU 初始化失败时 `InsIsReady()` 为 false，云台不进陀螺仪模式），不拿全零或旧数据当真值。配置错误（重复 CAN ID、ID 越界）在启动时直接停住，不带病运行。
 6. **断了就卸力，恢复后自动接管。**
    - 失去控制输入（遥控离线、双板通信断开）时，受它控制的执行器卸力。
-   - 裁判系统断电和复活（0x0201 里 gimbal、chassis、shooter 三路供电位）是比赛的正常流程，不当作故障锁存：供电恢复后自动接管，不需要操作手重新使能；在恢复的那一拍清 PID 状态，从当前位置接管（参考大 Yaw 的在线保持和上力边沿清积分）。
+   - 裁判系统断电和复活（0x0201 里 gimbal、chassis、shooter 三路供电位）是比赛的正常流程，不当作故障锁存：供电恢复后自动接管，不需要操作手重新使能；在恢复的那一拍清 PID 状态，从当前位置接管（套 `Motor` 的电机由 `Motor` 统一处理）。
    - 单个执行器掉线时，只停它和与它耦合的部分（例如舵向电机掉线时，同一轮组的驱动电机也停），其余继续工作。
    - 新增执行器时先想清楚：数据断了以后它输出什么，恢复的那一拍它怎么接管。
 7. **每样新东西对应一个真实需要。** 真实需要指实车功能，或真实会发生的故障。不为没提出的需求加参数、模板参数、抽象层。
-8. **参数和标定写成代码常量。** 改参数就是改 `robot_def.hpp` 里的常量再重新烧录：调试器在手边，改动历史留在 git 里。不做 Flash 参数存储。
+8. **参数和标定写成代码常量。** 改参数就是改 `robot_def.hpp` 里的常量再重新烧录：调试器在手边，改动历史留在 git 里。不做 Flash 参数存储。手调参数全部集中在 `robot_def.hpp`，写法见"红线"第 10 条。
 
 ## 架构
 
@@ -33,27 +33,84 @@ sal     HAL 外设的 C++ 封装：CAN/UART/SPI/I2C/GPIO/PWM/DWT/Flash/USB/日�
 HAL / CMSIS / FreeRTOS / CMSIS-DSP
 ```
 
-- 只能向下依赖。module 不 include app 的头文件（`robot_def.hpp`、`robot_topics.hpp`、`*_task.hpp`）；app 不直接调用 HAL。
-- 纯算法放 `module/algorithm/` 等不依赖 SAL 的文件里，保持能在宿主机上编译测试。
-- 板型差异（`ONE_BOARD` / `CHASSIS_BOARD` / `GIMBAL_BOARD`）只允许出现在 app 层。
+层级保持扁平：只有 app、module、sal 这三层，不再加新层（例如在 app 和 module 之间加 service / manager 层，或在 Driver 外面再包一层）。新代码放进已有的层和已有的目录；module 里的共用逻辑放进已有的类型（例如 `Motor`、Driver），不为它新建中间抽象。
 
 ### 数据流
 
 ```
-输入源（遥控 ISR、视觉、裁判、IMU、双板通信）
-  → Topic → robot_task：判断整车模式，算出各子系统命令
-  → *_cmd_topic → motor_task 里的各子系统：只执行命令
-  → *_feed_topic → robot_task
+输入任务 ──Topic──→ robot_task（200 Hz，整车唯一决策者）──*_cmd_topic──→ motor_task 里的子系统（1 kHz，只执行）
+                         ↑                                                     │
+                         └──────────────────── *_feed_topic ───────────────────┘
 ```
 
-- `robot_task` 是整车模式的唯一决策者；子系统读 `*_cmd_topic`，不直接读遥控拨杆做模式判断。
-- `motor_task` 独占所有电机：1 kHz 里先跑各子系统的 `Tick`，再统一 `FlushAll`。其他任务不碰电机实例。
-- 每个 Topic 只有一个发布者，发布者写在 `robot_topics.hpp` 的注释里。
+各板型启动哪些任务见 `Core/app/robot.cpp`。底盘板不跑 robot_task，它的底盘命令来自云台板。
+
+| Topic | 发布者 | 订阅者 | 发布者所在板型 |
+|---|---|---|---|
+| `remote_topic` | remote_task（DBUS 接收回调，约 70 Hz） | robot_task | ONE / GIMBAL |
+| `ins_topic` | ins_task（1 kHz） | GimbalMotors、vision_task | ONE / GIMBAL |
+| `vision_topic` | vision_task | robot_task | ONE / GIMBAL |
+| `referee_topic` | referee_task（UART 接收回调） | robot_task（ONE）、comm_task（CHASSIS，转发给云台板，并填底盘命令的功率字段） | ONE / CHASSIS |
+| `gimbal_cmd_topic` | robot_task | GimbalMotors | ONE / GIMBAL |
+| `shoot_cmd_topic` | robot_task | ShootMotors | GIMBAL |
+| `chassis_cmd_topic` | ONE / GIMBAL：robot_task；CHASSIS：comm_task（还原云台板发来的命令） | ChassisMotors、BigYawMotors（ONE / CHASSIS）；comm_task（GIMBAL，发给底盘板） | 全部 |
+| `gimbal_feed_topic` | GimbalMotors | robot_task | ONE / GIMBAL |
+| `chassis_feed_topic` | ChassisMotors | 无 | ONE / CHASSIS |
+| `board_comm_topic` | comm_task | 无 | GIMBAL / CHASSIS |
+
+双板之间（CAN，100 Hz，结构体定义在 `robot_topics.hpp`，两块板共用）：
+
+```
+云台板 robot_task → chassis_cmd_topic → comm_task ──Gimbal2ChassisData──→ 底盘板 comm_task → chassis_cmd_topic → ChassisMotors / BigYawMotors
+底盘板 referee_topic → comm_task ──Chassis2GimbalData──→ 云台板 comm_task → board_comm_topic
+```
+
+不走 Topic 的数据只允许两类：
+
+- 同一任务里子系统之间用函数参数传，调用顺序写在任务函数里。目前只有 motor_task 里 BigYawMotors 先 Tick，再把大 Yaw 夹角和闭环状态传给 `ChassisMotors::Tick`。
+- 在线状态查询：`RemoteIsOnline()`、`RefereeIsOnline()`、`VisionIsOnline()`、`InsIsReady()`，读的是 Daemon 状态或单个 bool，可以跨任务调用。
+
+改 Topic 的发布者或订阅者时，同步改这张表和 `robot_topics.hpp` 里的注释。
+
+### 红线
+
+写代码前对照这几条；评审时任何一条不满足就不合入。
+
+1. **依赖只向下。** module 不 include app 的头文件（`robot_def.hpp`、`robot_topics.hpp`、`*_task.hpp`），不持有 Topic；app 不直接调用 HAL；板型宏（`ONE_BOARD` / `CHASSIS_BOARD` / `GIMBAL_BOARD`）只出现在 app 层。
+2. **跨任务数据只走 Topic。** 不用全局变量、`extern`，也不调用别的任务里的函数取数据；例外只有上面列的两类。
+3. **每个 Topic 在每个板型上只有一个发布者。** SeqLock 只支持单写者，两个发布者会读到撕裂的数据。
+4. **`Subscribe()` 和 `new` 只在调度器启动前调用。** 写在 `XxxTaskStart()` 函数体里，不写在 `TaskManager` 的 `init_func` 里：`init_func` 在任务线程里执行，那时调度器已经启动，多个任务的 `init_func` 可能并发，而 newlib 的 malloc 没有加锁（见"并发与内存约束"）。
+5. **决策只在 robot_task。**
+   - 子系统不读 `remote_topic`、`referee_topic` 做模式判断，也不按自己的条件改写命令里的字段，命令给什么就执行什么。
+   - 允许的例外是按本板执行器状态和命令里给的保护量降级，且写在子系统头文件里：例如大 Yaw 不闭环时底盘把跟随、小陀螺降为不跟随；`rest_heat` 为 0 时拨盘停转。
+   - 底盘板的 comm_task 只把收到的数据还原成命令，通信断开时发卸力命令，不做其他决策。
+6. **电机只在 motor_task 里创建和调用。** 每拍先跑完各子系统的 `Tick`，再统一 `FlushAll` 发出 CAN 帧。一个子系统类管一组相互耦合的电机，不去操作别的子系统的电机。
+7. **电机都套 `Motor<Driver, Controller>`，上线保持和卸力行为由 `Motor` 统一处理。**
+   - 子系统通过 `Enable` / `Disable`、`SetRef` / `SetTarget`、`Update`（或 `ComputeOutput` + `ApplyOutput`）使用电机，用 `IsActive()` 判断本拍是否在出力，不自己做在线计数和清积分。
+   - `Motor` 表达不了的情况可以直接用 Driver，并在子系统头文件里写清掉线、卸力时它做什么。现有两处：
+     - 一级 Pitch（位置速度模式）：一帧要给位置和速度两个量，而且 `Motor` 失能时会 `SetOutput(0)`，在位置模式下等于"转到 0 位置"，所以不套 `Motor`；
+     - 拨盘（速度模式）：`Motor` 失能只能发零速，即锁住不动；要自由滑行，ShootMotors 通过 `GetDriver().SendModeCmd()` 发失能 / 使能帧。
+8. **两个以上地方要用的逻辑放进 module，不在 app 层各写一份。** 按职责放：
+   - 电机的上线保持、上力那一拍清 PID 状态、掉线卸力，放进 `Motor`。
+   - 协议规则（帧 ID 偏移、原始值换算、模式切换帧），放进对应的 Driver。`robot_def.hpp` 只写硬件上设定的值，例如电调拨码 ID，以及达妙上位机里设的 CAN_ID、MST_ID、PMAX。
+   - 通用数学（角度归一化、限幅、滤波），放进 `module/math.hpp`。
+   - 纯算法放 `module/algorithm/`，不依赖 SAL，保持能在宿主机上编译测试；文件按用途命名，某个子系统专用的算法头文件里不放通用函数。
+   - app 层文件里的匿名命名空间函数，只写这个文件独有的逻辑。写之前先查 module 里和其他子系统里有没有同样的东西。
+9. **订阅方读到的每个字段，在当前板型上都要有真实来源。** 双板通信结构体里没有的字段，接收板上就没有来源，不能拿它的默认值当真值用。
+10. **手调参数集中写在 `robot_def.hpp`，每个都写明意义和单位。**
+   - 手调参数是上车后按实际效果调的值：PID 增益和限幅、摇杆灵敏度、死区、滤波系数、判定阈值、保持时间、目标转速等。
+   - app 层不在 `.cpp`、类成员或函数里定义这类常量，也不在调用处直接写数字。
+   - module 内部的参数（例如驱动的反馈滤波系数、PowerLimiter 的分配阈值）留在 module 里，同样写明意义和单位；要按车调整时，再改成配置字段，由 app 层从 `robot_def.hpp` 填入。
+   - 每个参数的注释写三件事：
+     - 它控制什么；
+     - 单位；PID 在每个环上写输入、输出单位，增益单位按 `robot_def.hpp` 里写的约定推出；
+     - 值从哪来：实测的写日期和测法，换算的写换算过程，抄自别的工程的写工程名。
+   - 同一个机构的参数放在同一个 `// ==== 分段 ====` 下。由参数换算出来的中间量（例如轮速到转子角速度的系数）可以留在使用它的文件里。
 
 ### 并发与内存约束
 
 - `Topic<T>`：SeqLock，最新值语义，单生产者多消费者。`T` 必须 trivially copyable。`Subscribe()` 只在调度器启动前调用，并检查返回值（订阅数满时返回 `nullptr`）。`Read()` 返回 false 表示没有新数据，调用方保留上一帧。
-- ISR 里只做单次 32 位写或 `Topic::Publish`，不做长计算、不阻塞。`DaemonInstance::Reload()` 可在 ISR 调用。
+- ISR 里做的是协议解码（含 CRC 校验、反馈滤波、结构体拷贝）和 `Topic::Publish`；不在 ISR 里做控制计算、分配内存或阻塞。`DaemonInstance::Reload()` 可在 ISR 调用。
 - SAL 实例在构造时注册 ISR 回调，回调可能在 `new` 返回前就触发：回调里先判断持有的指针是否已赋值（见 `DjiDriver` 构造函数）。
 - FreeRTOS 堆放在 CCMRAM（`Core/sal/freertos_heap.cc`），DMA 访问不到。`TaskManager` 用 `xTaskCreate` 动态创建任务，任务栈也在这个堆里，所以交给 DMA 的缓冲区既不能用 `pvPortMalloc` 分配，也不能是任务函数里的局部数组；用普通 RAM 里的静态数组或全局变量。
 - C++ 的 `new` 没有重载，走 newlib 堆（普通 RAM）。newlib 的 malloc 没有接 FreeRTOS 的锁（未定义 `__malloc_lock`，`configUSE_NEWLIB_REENTRANT` 未开），`new` 只在初始化阶段调用，周期任务里不分配内存。
@@ -176,6 +233,11 @@ float class_ = 0;         // class 是关键字
 
 示例: `✨ feat(imu): 移植 BMI088 驱动模块`
 
+- 新功能和改动在分支上做，开 PR 合入 `main`，不直接往 `main` 提交或推送。
+- 测完且没有问题才合入：
+  - CI 全部通过（宿主机单测、三板型固件编译、内存占用检查、clang-tidy）；
+  - 涉及电机或机构行为的，按"工作原则"里的验证阶梯测到能验证这次改动的那一级；
+  - PR 描述写明测到哪一级、结果是什么。没测完或测出问题的不合入。
 - 不添加 `Co-Authored-By` 或 AI 工具标识。
 - 不强制推送（`--force`、`--force-with-lease` 都不用）。已推送的分支只往后加提交，同步用 `git merge`。
 - push、开 PR 前先确认。
