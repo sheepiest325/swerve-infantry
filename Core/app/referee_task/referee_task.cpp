@@ -17,7 +17,7 @@ void RefereeInit() {
     cfg.uart_handle = &REFEREE_UART_HANDLE;
 
     ref_daemon = new daemon::DaemonInstance({
-        .timeout_ticks = 30,  // 300ms @ 100Hz daemon tick
+        .timeout_ticks = REFEREE_TIMEOUT_TICKS,
         .on_offline = [](void*) { if (ref) ref->RestartRx(); },
     });
 
@@ -34,15 +34,10 @@ bool RefereeIsOnline() {
     return ref_daemon && ref_daemon->IsOnline();
 }
 
-referee::RefereeParser* GetRefereeParser() {
-    return ref ? ref->Parser() : nullptr;
-}
-
-#else // GIMBAL_BOARD — 常规链路不在云台板编译
+#else // GIMBAL_BOARD — 常规链路不在云台板编译, 裁判数据由底盘板经双板通信转发 (见 robot_task)
 
 void RefereeInit() {}
 bool RefereeIsOnline() { return false; }
-referee::RefereeParser* GetRefereeParser() { return nullptr; }
 
 #endif
 
@@ -59,7 +54,7 @@ void VideoLinkInit() {
     cfg.uart_handle = &VIDEO_LINK_UART_HANDLE;
 
     vl_daemon = new daemon::DaemonInstance({
-        .timeout_ticks = 30,
+        .timeout_ticks = VIDEO_LINK_TIMEOUT_TICKS,
         .on_offline = [](void*) { if (vl_ref) vl_ref->RestartRx(); },
     });
 

@@ -35,9 +35,8 @@ namespace {
 constexpr int kFromGimbalFrames = (sizeof(Gimbal2ChassisData) + 7) / 8;
 constexpr int kToGimbalFrames   = (sizeof(Chassis2GimbalData) + 7) / 8;
 
-// 双板通信 Daemon 超时 (comm_task.cpp cfg.daemon_timeout) 与裁判 Daemon 超时 (referee_task.cpp)
-constexpr int kCommTimeoutTicks    = 10;
-constexpr int kRefereeTimeoutTicks = 30;
+constexpr int kCommTimeoutTicks    = COMM_TIMEOUT_TICKS;
+constexpr int kRefereeTimeoutTicks = REFEREE_TIMEOUT_TICKS;
 
 // 电机连续在线满这么多拍才出力
 constexpr int kHoldTicks = Motor<DjiDriver, CascadePid>::ONLINE_HOLD_TICKS;
@@ -266,6 +265,7 @@ TEST(ChassisWiring, RefereeNeverSeenKeepsPowerDefaults) {
     EXPECT_EQ(static_cast<int>(tx.chassis_power_limit), 0);
     EXPECT_EQ(static_cast<int>(tx.buffer_energy), 0);
     EXPECT_EQ(tx.robot_id, 0);
+    EXPECT_EQ(tx.referee_online, 0);
 }
 
 TEST(ChassisWiring, RefereeOnlineFillsPowerAndForwardsToGimbal) {
@@ -303,12 +303,15 @@ TEST(ChassisWiring, RefereeOnlineFillsPowerAndForwardsToGimbal) {
     EXPECT_EQ(tx.robot_level, 2);
     EXPECT_EQ(tx.robot_id, 3);
     EXPECT_EQ(tx.power_output, 0b011);
+    EXPECT_EQ(tx.referee_online, 0);  // 裁判 Daemon 还没 tick
 
     StepDaemon();
+    test::ResetFakeRecords();
     StepComm();
     EXPECT_FLOAT_EQ(Cmd().power_limit, 55.0f);
     EXPECT_FLOAT_EQ(Cmd().buffer_energy, 42.0f);
     EXPECT_EQ(Cmd().mode, ChassisMode::NO_FOLLOW);
+    EXPECT_EQ(LastSentToGimbal().referee_online, 1);
 }
 
 TEST(ChassisWiring, RefereeTimeoutRestoresPowerDefaults) {
@@ -331,8 +334,10 @@ TEST(ChassisWiring, RefereeTimeoutRestoresPowerDefaults) {
     EXPECT_FLOAT_EQ(Cmd().power_limit, defaults.power_limit);
     EXPECT_FLOAT_EQ(Cmd().buffer_energy, defaults.buffer_energy);
     EXPECT_EQ(Cmd().mode, ChassisMode::NO_FOLLOW);
-    // 发往云台板的帧保持最后一次读到的裁判数据, 不随裁判离线清零
-    EXPECT_EQ(static_cast<int>(LastSentToGimbal().chassis_power_limit), 55);
+    // 发往云台板的帧保持最后一次读到的裁判数据, 不随裁判离线清零; 在线标志变 0
+    const Chassis2GimbalData tx = LastSentToGimbal();
+    EXPECT_EQ(static_cast<int>(tx.chassis_power_limit), 55);
+    EXPECT_EQ(tx.referee_online, 0);
 }
 
 }  // namespace

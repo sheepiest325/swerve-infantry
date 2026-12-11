@@ -1,9 +1,11 @@
 #include "big_yaw_motors.hpp"
 #include "robot_def.hpp"
 #include "math.hpp"
+#include "xTools.hpp"
 
 void BigYawMotors::Init() {
     cmd_reader_ = chassis_cmd_topic.Subscribe();
+    if (!cmd_reader_) DEBUG_DEADLOCK("[BigYawMotors] chassis_cmd_topic subscribers full");
 
     CascadePidConfig cfg{};
     cfg.loop_mode = loop_mode::ANGLE_SPEED;

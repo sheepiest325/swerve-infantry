@@ -1,5 +1,7 @@
 #pragma once
 
+// 下面的 BoardCommTxData / BoardCommRxData 按板型宏选择, 板型宏的默认值在 robot_def.hpp
+#include "robot_def.hpp"
 #include "topic.hpp"
 #include "ins_data.hpp"
 #include "dt7_data.hpp"
@@ -8,11 +10,6 @@
 
 #include <cstdint>
 #include <type_traits>
-
-// ======================== 机器人全局状态 ========================
-
-enum class RobotStatus : uint8_t { STOP, READY };
-enum class AppStatus   : uint8_t { OFFLINE, ONLINE, ERROR };
 
 // ======================== 子系统模式 ========================
 
@@ -29,9 +26,7 @@ enum class GimbalMode : uint8_t {
     GYRO_MODE,
 };
 
-enum class ShootMode    : uint8_t { OFF, ON };
 enum class FrictionMode : uint8_t { OFF, ON };
-enum class LidMode      : uint8_t { OPEN, CLOSE };
 enum class LoaderMode   : uint8_t {
     STOP,
     REVERSE,
@@ -39,7 +34,6 @@ enum class LoaderMode   : uint8_t {
     TRIPLE,
     BURST,
 };
-enum class BulletSpeed  : uint8_t { SMALL_15, SMALL_18, SMALL_30 };
 
 // ======================== CMD → 子系统 命令 ========================
 
@@ -56,7 +50,6 @@ struct ChassisCmdData {
     bool  small_yaw_online = false;  // 小 Yaw 在线且闭环中; false 时大 Yaw 卸力、底盘不跟随
     float power_limit    = 80.0f;    // 裁判系统功率上限 (W)
     float buffer_energy  = 60.0f;    // 缓冲能量 (J)
-    float measured_power = 0.0f;     // 实测底盘功率 (W)
 };
 
 struct GimbalCmdData {
@@ -67,21 +60,22 @@ struct GimbalCmdData {
 };
 
 struct ShootCmdData {
-    ShootMode    shoot_mode    = ShootMode::OFF;
     LoaderMode   load_mode     = LoaderMode::STOP;
     FrictionMode friction_mode = FrictionMode::OFF;
-    LidMode      lid_mode      = LidMode::CLOSE;
-    BulletSpeed  bullet_speed  = BulletSpeed::SMALL_15;
-    float        shoot_rate    = 0;
-    uint8_t      rest_heat     = 0;
+    uint8_t      rest_heat     = 0;  // 剩余枪口热量 (热量上限 - 当前热量, 截到 0~255); 0 时拨盘只允许退弹
+};
+
+// robot_task → vision_task: 发给视觉上位机的自瞄模式和弹道参数
+struct VisionCmdData {
+    vision::AimMode    aim_mode     = vision::AimMode::OFF;
+    vision::EnemyColor enemy_color  = vision::EnemyColor::UNKNOWN;
+    float              bullet_speed = 0;  // 弹道解算用弹速 (m/s)
 };
 
 // ======================== 子系统 → CMD 反馈 ========================
 
 struct ChassisFeedData {
-    uint8_t     rest_heat    = 0;
-    BulletSpeed bullet_speed = BulletSpeed::SMALL_15;
-    float       wz           = 0;  // 当前下发的底盘旋转指令 (rad/s, 逆时针正), 供云台前馈补偿
+    float wz = 0;  // 当前下发的底盘旋转指令 (rad/s, 逆时针正), 供云台前馈补偿
 };
 
 struct GimbalFeedData {
@@ -92,16 +86,12 @@ struct GimbalFeedData {
                                   // small_yaw_rel 无效, 大 Yaw 卸力, 底盘不跟随
 };
 
-struct ShootFeedData {
-    // 预留
-};
-
 static_assert(std::is_trivially_copyable_v<ChassisCmdData>);
 static_assert(std::is_trivially_copyable_v<GimbalCmdData>);
 static_assert(std::is_trivially_copyable_v<ShootCmdData>);
+static_assert(std::is_trivially_copyable_v<VisionCmdData>);
 static_assert(std::is_trivially_copyable_v<ChassisFeedData>);
 static_assert(std::is_trivially_copyable_v<GimbalFeedData>);
-static_assert(std::is_trivially_copyable_v<ShootFeedData>);
 
 // ======================== 双板通信数据 ========================
 
@@ -151,6 +141,8 @@ struct Chassis2GimbalData {
     // 哨兵信息 (0x020D, 1Hz)
     uint32_t sentry_info            = 0;
     uint16_t sentry_info_2          = 0;
+    // 1 = 底盘板裁判系统在线. 0 时上面各字段是最后一次在线时的值, 从未在线时为 0
+    uint8_t  referee_online         = 0;
 };
 #pragma pack()
 
@@ -183,11 +175,11 @@ inline Topic<remote::Dt7Data> remote_topic;
 inline Topic<ChassisCmdData>  chassis_cmd_topic;
 inline Topic<GimbalCmdData>   gimbal_cmd_topic;
 inline Topic<ShootCmdData>    shoot_cmd_topic;
+inline Topic<VisionCmdData>   vision_cmd_topic;
 
-// 子系统 → CMD 反馈 (200 Hz, 各子系统发布)
+// 子系统 → CMD 反馈 (1 kHz, motor_task 里的子系统发布)
 inline Topic<ChassisFeedData> chassis_feed_topic;
 inline Topic<GimbalFeedData>  gimbal_feed_topic;
-inline Topic<ShootFeedData>   shoot_feed_topic;
 
 // 视觉通信接收数据 (ISR 回调发布)
 inline Topic<vision::VisionRxData> vision_topic;
@@ -195,5 +187,6 @@ inline Topic<vision::VisionRxData> vision_topic;
 // 裁判系统数据 (10 Hz, referee_task 发布)
 inline Topic<referee::RefereeData> referee_topic;
 
-// 双板通信接收数据 (100 Hz, comm_task 发布)
+// 双板通信接收数据 (100 Hz, comm_task 发布). 收到第一组完整帧之前发布的是全零,
+// 读的一方要用 CommIsOnline() 判断是否有效
 inline Topic<BoardCommRxData> board_comm_topic;

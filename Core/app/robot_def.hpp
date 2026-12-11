@@ -1,7 +1,7 @@
 #pragma once
 
 // ======================== 板型 (三选一) ========================
-// 默认 ONE_BOARD; 构建系统可用 -DCHASSIS_BOARD / -DGIMBAL_BOARD 注入覆盖 (CI 矩阵用)
+// 默认 CHASSIS_BOARD; 构建系统可用 -DONE_BOARD / -DGIMBAL_BOARD 注入覆盖 (CI 矩阵用)
 
 #if !defined(ONE_BOARD) && !defined(CHASSIS_BOARD) && !defined(GIMBAL_BOARD)
 #define CHASSIS_BOARD
@@ -79,9 +79,6 @@ inline constexpr float IMU_PRE_G_NORM           = 9.8909f;  // m/s², 静止时�
 // 双板: 云台板 C 板装在小 Yaw 上 (IMU + 遥控接收机), 跑小 Yaw + 两级 Pitch + 发射;
 //       底盘板跑底盘 + 大 Yaw, 大 Yaw 用编码器跟随小 Yaw 相对角
 
-inline constexpr uint16_t YAW_CHASSIS_ALIGN_ECD     = 2711;   // TODO: 实测标定
-inline constexpr bool     YAW_ECD_GREATER_THAN_4096  = false;
-
 // 二级 Pitch 目标限位 (deg, IMU pitch), 初值取自 Steer-Omni 云台工程 Pitch_limit() 的 ±45°
 // TODO: 新云台实测机械限位后修改
 inline constexpr float    PITCH_MAX_ANGLE            = 45.0f;
@@ -92,14 +89,11 @@ inline constexpr float    PITCH_MIN_ANGLE            = -45.0f;
 // 正方形布置: 边长 362.13 mm, 对角线 512.13 mm
 inline constexpr float WHEEL_BASE              = 362.13f; // mm, 前后轮距
 inline constexpr float TRACK_WIDTH             = 362.13f; // mm, 左右轮距
-inline constexpr float CENTER_GIMBAL_OFFSET_X  = 0.0f;    // mm
-inline constexpr float CENTER_GIMBAL_OFFSET_Y  = 0.0f;
 inline constexpr float RADIUS_WHEEL            = 60.0f;   // mm
 inline constexpr float REDUCTION_RATIO_WHEEL   = 19.0f;   // 电机转子转数 : 轮转数
 
 // 遥控器满杆对应的机体速度 (架空调试用, 偏保守)
 inline constexpr float CHASSIS_RC_MAX_V        = 1.5f;    // m/s
-inline constexpr float CHASSIS_RC_MAX_WZ       = 4.0f;    // rad/s, 逆时针为正 (当前未使用: 右摇杆给了大 Yaw)
 inline constexpr int16_t CHASSIS_RC_DEADBAND   = 10;      // 摇杆死区 (通道值)
 
 // 单轮线速度上限, 超过时四轮等比缩小 (M3508 19:1 + 60 mm 轮空载约 3 m/s)
@@ -157,10 +151,6 @@ inline constexpr float CHASSIS_SPEED_KI          = 0.002f;
 inline constexpr float CHASSIS_SPEED_KD          = 0.0f;
 inline constexpr float CHASSIS_SPEED_MAX_OUT     = 2.0f;    // A, C620 堵转 2.5A
 inline constexpr float CHASSIS_SPEED_INTEGRAL_LIMIT = 1.0f; // A
-
-// 功率模型: M3508 减速比 19:1, 输入已经是安培
-inline constexpr float CHASSIS_OUTPUT_TO_TORQUE =
-    0.3f * (3591.0f / 187.0f);
 
 // 驱动电机 M3508 CAN ID (#1-#4, 命令帧 0x200)
 inline constexpr uint8_t DRIVE_LF_MOTOR_ID = 1;
@@ -306,7 +296,8 @@ static_assert(PITCH_SENSITIVITY < PITCH_ANGLE_MAX_OUT, "pitch 摇杆速度超过
 // 拨轮超过此值触发连发 (下压) / 退弹 (上抬), 单位为通道值 (满量程 ±660), 取一半
 inline constexpr int16_t DIAL_THRESHOLD          = 330;
 
-// 发给视觉做弹道解算的弹速 (m/s); 固定值, 未接裁判系统实测弹速, 来源未记录
+// 发给视觉做弹道解算的弹速 (m/s). 裁判数据有效且已有实测弹速时用实测值;
+// 从未拿到过实测值 (台架没接裁判系统, 或上线后还没发过弹) 时用这个值, 来源未记录
 inline constexpr float VISION_BULLET_SPEED       = 15.0f;    // m/s
 
 // ======================== 发射电机 PID ========================
@@ -392,6 +383,17 @@ inline constexpr uint16_t COMM_BASE_TX_ID = COMM_GIMBAL2CHASSIS_BASE_ID;
 inline constexpr uint16_t COMM_BASE_RX_ID = COMM_CHASSIS2GIMBAL_BASE_ID;
 #endif
 
+// ======================== 掉线检测 ========================
+// 各数据源 DaemonInstance 的超时, 单位是 daemon_task 周期 (10 ms).
+// 最后一次收到数据后, daemon 跑满 (超时值 + 1) 拍才判离线; 从未上线转上线、离线后恢复,
+// 都要在数据到达后再等 daemon 跑一拍 (见 DaemonInstance::Tick)
+inline constexpr uint16_t REMOTE_TIMEOUT_TICKS     = 10;  // 遥控 DBUS; 离线后整车卸力
+// 双板通信 (100 Hz); 底盘板靠它判断控制输入丢失并卸力, 与遥控同量级
+inline constexpr uint16_t COMM_TIMEOUT_TICKS       = 10;
+inline constexpr uint16_t REFEREE_TIMEOUT_TICKS    = 30;  // 裁判常规链路; 0x0201 / 0x0202 是 10 Hz
+inline constexpr uint16_t VIDEO_LINK_TIMEOUT_TICKS = 30;  // 图传链路, 来源未记录
+inline constexpr uint16_t VISION_TIMEOUT_TICKS     = 50;  // 视觉上位机; 离线后不再接管云台, 来源未记录
+
 // ======================== 日志串口 ========================
 // 注意: LOG 与 VOFA 共用串口, 由用户保证分时使用
 #define LOG_UART_HANDLE     huart1
@@ -424,3 +426,15 @@ static_assert(IMU_AXIS_MAP[0] < 3 && IMU_AXIS_MAP[1] < 3 && IMU_AXIS_MAP[2] < 3 
 static_assert(((IMU_AXIS_MAP[1] - IMU_AXIS_MAP[0] + 3) % 3 == 1 ? 1.0f : -1.0f) *
                   IMU_AXIS_SIGN[0] * IMU_AXIS_SIGN[1] * IMU_AXIS_SIGN[2] > 0.0f,
               "IMU 轴映射是镜像 (左手系), 检查 IMU_AXIS_SIGN");
+
+// ======================== 看门狗 ========================
+// IWDG 由 daemon_task 启动, 每 10 ms 喂一次; 超过这个时间没喂就整片复位.
+// 单位 ms, 是任何一片芯片上都能保证的最短超时: sal::Iwdg 按 LSI 上限 47 kHz 算重载值,
+// 实际超时 = 100 ms (LSI 47 kHz) / 147 ms (标称 32 kHz) / 276 ms (下限 17 kHz).
+// 取值依据: daemon_task 周期 10 ms; 喂狗会被推迟的来源有
+//   - 优先级更高的 ins_task (1 kHz)、vision_task、robot_task 的执行时间, 运行期没有忙等, 执行时间未实测
+//     (上板可读各 TaskManager 的 dbg_info.ex_time_mx);
+//   - 这些任务里的 LOG: 日志串口 921600 波特阻塞发送, 一条最长 256 字节约 2.8 ms;
+//   - 同优先级的 motor_task、comm_task 按 1 ms 时间片轮转.
+// 取 10 个 daemon 周期, 以上几项叠加到数倍周期也不会误复位. 上板实测执行时间后可以再收紧.
+inline constexpr uint32_t IWDG_MIN_TIMEOUT_MS = 100;

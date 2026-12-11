@@ -50,5 +50,4 @@ Daemon 回调不写 Topic（避免双写者竞态），安全策略由消费者�
 ```cpp
 void RemoteInit();          // 由 RobotInit() 调用
 bool RemoteIsOnline();      // 消费者查询遥控器在线状态
-Dt7Remote* GetRemote();     // 调试用途
 ```

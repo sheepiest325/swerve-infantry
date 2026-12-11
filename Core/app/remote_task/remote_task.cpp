@@ -12,9 +12,9 @@ void RemoteInit() {
     remote::RemoteConfig cfg{};
     cfg.uart_handle = &RC_UART_HANDLE;
 
-    // 1. 创建 daemon: 10 tick @ 100Hz = 100ms 超时
+    // 1. 创建 daemon
     rc_daemon = new daemon::DaemonInstance({
-        .timeout_ticks = 10,
+        .timeout_ticks = REMOTE_TIMEOUT_TICKS,
         .on_offline = [](void*) { rc->RestartRx(); },
     });
 
@@ -29,12 +29,9 @@ bool RemoteIsOnline() {
     return rc_daemon && rc_daemon->IsOnline();
 }
 
-Dt7Remote* GetRemote() { return rc; }
-
 #else // CHASSIS_BOARD — 不运行遥控器
 
 void RemoteInit() {}
 bool RemoteIsOnline() { return false; }
-Dt7Remote* GetRemote() { return nullptr; }
 
 #endif

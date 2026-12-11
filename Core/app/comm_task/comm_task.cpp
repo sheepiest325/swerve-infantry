@@ -7,6 +7,7 @@
 #include "robot_topics.hpp"
 #include "referee_task.hpp"
 #include "TaskManager.hpp"
+#include "xTools.hpp"
 
 static CanComm<BoardCommTxData, BoardCommRxData>* comm;
 
@@ -23,14 +24,15 @@ void CommTaskStart() {
     cfg.can_handle     = &COMM_CAN_HANDLE;
     cfg.base_tx_id     = COMM_BASE_TX_ID;
     cfg.base_rx_id     = COMM_BASE_RX_ID;
-    // 100 ms @ 100Hz daemon tick: 底盘板靠它判断控制输入丢失并卸力, 与遥控 daemon 同量级
-    cfg.daemon_timeout = 10;
+    cfg.daemon_timeout = COMM_TIMEOUT_TICKS;
     comm = new CanComm<BoardCommTxData, BoardCommRxData>(cfg);
 
 #if defined(CHASSIS_BOARD)
-    ref_reader         = referee_topic.Subscribe();
+    ref_reader = referee_topic.Subscribe();
+    if (!ref_reader) DEBUG_DEADLOCK("[comm_task] referee_topic subscribers full");
 #elif defined(GIMBAL_BOARD)
     chassis_cmd_reader = chassis_cmd_topic.Subscribe();
+    if (!chassis_cmd_reader) DEBUG_DEADLOCK("[comm_task] chassis_cmd_topic subscribers full");
 #endif
 
     static TaskManager comm_task({
@@ -75,6 +77,7 @@ void CommTaskStart() {
                 tx.sentry_info            = ref.sentry_info.sentry_info;
                 tx.sentry_info_2          = ref.sentry_info.sentry_info_2;
             }
+            tx.referee_online = RefereeIsOnline() ? 1 : 0;
 #elif defined(GIMBAL_BOARD)
             // 云台板 → 底盘板: robot_task 的底盘命令 (含小 Yaw 相对角)
             ChassisCmdData cmd{};
@@ -119,8 +122,13 @@ void CommTaskStart() {
     });
 }
 
+bool CommIsOnline() {
+    return comm && comm->IsOnline();
+}
+
 #else // ONE_BOARD — 不需要双板通信
 
 void CommTaskStart() {}
+bool CommIsOnline() { return false; }
 
 #endif

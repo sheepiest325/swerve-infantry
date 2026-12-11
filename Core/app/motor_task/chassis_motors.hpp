@@ -31,6 +31,7 @@ struct SwerveModule {
 /// FOLLOW_GIMBAL_YAW: 云台系平移, wz 由云台相对车头夹角闭环
 /// ROTATE:     云台系平移, wz = CHASSIS_SPIN_WZ
 /// 跟随 / 小陀螺要求大 Yaw 闭环 (蕴含小 Yaw 闭环), 否则退化为 NO_FOLLOW
+/// 某一组舵向本拍不出力 (掉线或上线保持期内) 时, 同组驱动卸力, 其余轮组照常执行命令
 /// 云台相对车头夹角 = 大 Yaw 相对车头 + 小 Yaw 相对大 Yaw (cmd.small_yaw_rel)
 class ChassisMotors {
 public:
