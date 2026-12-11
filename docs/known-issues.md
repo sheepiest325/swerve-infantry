@@ -14,7 +14,7 @@
 
 ### 底盘没有接功率控制（已核实）
 
-- `PowerLimiter` 只在 `robot.cpp` 的 `sizeof` 断言和单测里出现，底盘不经过它。
+- `PowerLimiter` 仅在单测里出现，底盘不经过它。
 - `ChassisCmdData` 的 `power_limit`、`buffer_energy` 有写入没有读取。
 - 接功率控制时注意：裁判任何一帧都会让 `RefereeIsOnline()` 变 true，而 0x0201 到达前 `chassis_power_limit` 为 0（评审指出，未核实）。
 - M3508 转矩常数 0.3 N·m/A 是输出轴值，换到转子侧是 0.3 × 187 / 3591。原来 `robot_def.hpp` 的 `CHASSIS_OUTPUT_TO_TORQUE` 写反了，没有使用方，已删除；接功率控制时按这个换算重新写。
@@ -23,15 +23,7 @@
 
 - IWDG 只由 daemon_task 喂。比 daemon 优先级高的任务占住 CPU 超过超时才会复位；motor_task、comm_task 这类同级或更低优先级的任务卡住，不会复位。
 - 看门狗启动后，比 daemon 优先级高的任务里执行 `DEBUG_DEADLOCK` 会饿死 daemon，约 100～280 ms 后复位，不再停在死循环里打日志。初始化阶段的 `DEBUG_DEADLOCK` 发生在看门狗启动之前，不受影响。
-- 运行时栈水位没测过。CI 的静态栈检查只算调用图能看到的部分，不含库函数和函数指针调用。
-
-### 任务栈实际是 `stack_size` 标注值的 4 倍（已核实，未上板测）
-
-- `TaskConfig::stack_size` 注释写单位是 word，`TaskManager` 乘 4 当字节数填进 `osThreadDef_t.stacksize`。
-- 本工程的 `cmsis_os.c` 把这个值原样作为 `xTaskCreate` 的 `usStackDepth`，FreeRTOS 按 word 分配（`tasks.c` 乘 `sizeof(StackType_t)` = 4）。
-- 结果：实际栈 = `stack_size` × 4 word = `stack_size` × 16 字节。robot_task 标 128，实际 2048 字节。
-- 云台板 6 个任务的 `stack_size` 合计 1792，实际栈合计 28672 字节，都从 FreeRTOS 堆分配，堆总大小 40960 字节。
-- `.github/scripts/check_stack_usage.py` 按实际分配值比较。改 `TaskManager` 换算时要同步改脚本，脚本会核对 `TaskManager.hpp` 里那一行。
+- 运行时栈水位没测过，需上板通过 `uxTaskGetStackHighWaterMark()` 实测。
 
 ### CAN bus-off 后不恢复（评审指出，未核实）
 
@@ -58,7 +50,6 @@
 
 - `Core/app/ARCHITECTURE.md`、`Core/app/README.md` 大面积过时（`cmd_task`、麦轮 `chassis.cpp`、双板通信"未来扩展"、已删除的 `ShootFeedData` 和 `GetRemote()` 等）。
 - `Core/module/can_comm/can_comm.md` 示例用 `chassis2gimbal_topic`，`Core/module/topic.md` 示例用 `imu_topic`，`Core/module/vision/vision.md` 示例用已删除的 `VisionSetMode()` / `VisionSetAimingLock()` / `VisionComm::Recv()`，`Core/module/remote/remote.md` 示例用已删除的 `Remote::ReadSnapshot()`，代码里都不存在（已核实）。
-- `CLAUDE.md`"并发与内存约束"第 3 条还写"回调里先判断持有的指针是否已赋值（见 `DjiDriver` 构造函数）"；CAN 接收回调现在直接传帧数据，驱动里已没有这个判断。
 - `Core/module/module.md` 是空文件（已核实）。
 - 大多数 module 目录同时有 `README.md` 和 `xxx.md`，内容重叠。
 - `motor_task/README.md` 写拨盘切换 SPEED / ANGLE_SPEED，代码是 OPEN / ANGLE（评审指出）。

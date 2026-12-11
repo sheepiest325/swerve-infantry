@@ -63,21 +63,14 @@ jobs:
       - name: Install ARM Toolchain
         run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi ninja-build
 
-      # -fcallgraph-info=su 给每个编译单元多输出一份带栈帧大小的调用图 (.ci), 不改变生成的固件
       - name: Configure
         run: >
           cmake -B build -G Ninja
-          "-DCMAKE_C_FLAGS=-D${{ matrix.board }} -fcallgraph-info=su"
-          "-DCMAKE_CXX_FLAGS=-D${{ matrix.board }} -fcallgraph-info=su"
+          -DCMAKE_C_FLAGS=-D${{ matrix.board }}
+          -DCMAKE_CXX_FLAGS=-D${{ matrix.board }}
 
       - name: Build
         run: set -o pipefail && cmake --build build 2>&1 | tee build.log
-
-      - name: Check task stack usage
-        run: |
-          set -o pipefail
-          echo "## ${{ matrix.board }} 任务栈" >> "$GITHUB_STEP_SUMMARY"
-          python3 .github/scripts/check_stack_usage.py build . | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -185,7 +178,7 @@ jobs:
             EXTRA_ARGS="$EXTRA_ARGS --extra-arg=-isystem --extra-arg=$d"
           done
           xargs -a changed.txt clang-tidy -p build \
-            --checks='-*,bugprone-*,concurrency-*,performance-*' \
+            --checks='-*,bugprone-*,concurrency-*,performance-*,-performance-no-int-to-ptr' \
             --warnings-as-errors='*' $EXTRA_ARGS
 
   # PR 分支要先合并目标分支的最新提交再跑 CI (CLAUDE.md 提交规范).

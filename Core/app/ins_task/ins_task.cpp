@@ -27,13 +27,10 @@ void InsTaskStart() {
     // 调度器启动前创建实例 (红线 4). Bmi088 构造时的复位等待用 DWT 忙等, 不依赖调度器和中断
     Bmi088Config bmi_cfg{};
     bmi_cfg.spi_handle     = &IMU_SPI_HANDLE;
-    // *_PORT 是 CMSIS 的 GPIOx 宏, 把外设寄存器地址转成指针
-    // NOLINTBEGIN(performance-no-int-to-ptr)
     bmi_cfg.acc_cs_port    = IMU_ACC_CS_PORT;
     bmi_cfg.acc_cs_pin     = IMU_ACC_CS_PIN;
     bmi_cfg.gyro_cs_port   = IMU_GYRO_CS_PORT;
     bmi_cfg.gyro_cs_pin    = IMU_GYRO_CS_PIN;
-    // NOLINTEND(performance-no-int-to-ptr)
 
     bmi_cfg.heat_pid_config.kp             = IMU_HEAT_KP;
     bmi_cfg.heat_pid_config.ki             = IMU_HEAT_KI;
@@ -61,7 +58,7 @@ void InsTaskStart() {
 
     static TaskManager ins_task({
         .name       = "ins",
-        .stack_size = 512,
+        .stack_size = 2048,
         .priority   = osPriorityRealtime,
         .period_ms  = 1,
 

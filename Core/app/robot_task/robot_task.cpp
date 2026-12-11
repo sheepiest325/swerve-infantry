@@ -262,7 +262,7 @@ void RobotTaskStart() {
 
     static TaskManager robot_task({
         .name       = "robot",
-        .stack_size = 128,
+        .stack_size = 512,
         .priority   = osPriorityAboveNormal,
         .period_ms  = ROBOT_PERIOD_MS,
         .task_func  = RobotTick,

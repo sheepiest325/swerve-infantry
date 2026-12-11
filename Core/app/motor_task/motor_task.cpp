@@ -46,7 +46,7 @@ void MotorTaskStart() {
 
     static TaskManager motor_task({
         .name       = "motor",
-        .stack_size = 512,
+        .stack_size = 2048,
         .priority   = osPriorityNormal,
         .period_ms  = 1,
 

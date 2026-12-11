@@ -101,7 +101,8 @@ public:
         thread_def_.pthread    = TaskTrampoline;
         thread_def_.tpriority  = config.priority;
         thread_def_.instances  = 0;
-        thread_def_.stacksize  = config.stack_size * 4; // osThreadDef_t.stacksize单位为bytes
+        // 本工程的 cmsis_os.c 把 stacksize 原样作为 xTaskCreate 的 usStackDepth (单位 word = 4 字节)
+        thread_def_.stacksize  = config.stack_size;
 
         task_handle = osThreadCreate(&thread_def_, this);
         if (task_handle == nullptr)

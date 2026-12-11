@@ -2,8 +2,8 @@
 #include "can.h"
 
 #include "xTools.hpp"
-#include "xStruct.hpp"
 
+#include <cstdint>
 #include <functional>
 
 #define MX_CAN_INS_NUM 6   // 单条总线最大负载(由于filter设置,最大为14), 推荐负载率为50%
@@ -74,15 +74,45 @@ namespace sal
         static void CanServiceInit();
         // 为本实例的接收 ID 配置过滤器
         void CanAddFilter();
+        // 尝试把单帧装入空闲硬件邮箱, 调用方已屏蔽 CAN 中断
+        static bool TryLoadMailbox(CAN_HandleTypeDef *hcan, CanMsg &frame);
         // 把队列里的帧依次装进空闲邮箱, 调用方已屏蔽 CAN 中断
         static void FillMailboxes(CAN_HandleTypeDef *hcan);
+
+        // 定长静态发送队列 (零堆分配)
+        struct TxQueue
+        {
+            CanMsg buf[CAN_TX_FIFO_SIZE]{};
+            uint8_t head = 0;
+            uint8_t tail = 0;
+            uint8_t count = 0;
+
+            bool Empty() const { return count == 0; }
+            bool Push(const CanMsg &msg)
+            {
+                if (count >= CAN_TX_FIFO_SIZE)
+                    return false;
+                buf[tail] = msg;
+                tail = static_cast<uint8_t>((tail + 1) % CAN_TX_FIFO_SIZE);
+                ++count;
+                return true;
+            }
+            CanMsg &Front() { return buf[head]; }
+            void Pop()
+            {
+                if (count == 0)
+                    return;
+                head = static_cast<uint8_t>((head + 1) % CAN_TX_FIFO_SIZE);
+                --count;
+            }
+        };
 
         // 每路总线 14 个过滤器, 一个实例占一个, 所以每路最多 14 个实例
         static constexpr uint8_t MAX_INSTANCES_PER_BUS = 14;
         // 按总线存所有实例, 接收中断遍历它; 只在调度器启动前增加
         static CanInstance *instance_[CAN_DEV_NUM][MAX_INSTANCES_PER_BUS];
         static uint8_t instance_cnt_[CAN_DEV_NUM];
-        static LoopQueue<CanMsg> tx_queue_[CAN_DEV_NUM];
+        static TxQueue tx_queue_[CAN_DEV_NUM];
         // 队列满丢弃的帧数, 总线没有应答或负载过高时增长; 没有读取方, 调试时在调试器里看
         static uint32_t tx_drop_cnt_[CAN_DEV_NUM];
         // 下一个可用的过滤器编号: CAN1 用 0~13, CAN2 用 14~27

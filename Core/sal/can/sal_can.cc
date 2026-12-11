@@ -8,7 +8,7 @@ namespace sal
     // 为静态成员变量分配内存
     CanInstance *CanInstance::instance_[CAN_DEV_NUM][MAX_INSTANCES_PER_BUS] = {};
     uint8_t CanInstance::instance_cnt_[CAN_DEV_NUM] = {};
-    LoopQueue<CanMsg> CanInstance::tx_queue_[CAN_DEV_NUM];
+    CanInstance::TxQueue CanInstance::tx_queue_[CAN_DEV_NUM]{};
     uint32_t CanInstance::tx_drop_cnt_[CAN_DEV_NUM] = {};
     uint8_t CanInstance::can1_filter_idx_ = 0;
     uint8_t CanInstance::can2_filter_idx_ = 14;
@@ -58,19 +58,27 @@ namespace sal
 
         const uint8_t bus = BusIndex(handle_);
         const UBaseType_t mask = taskENTER_CRITICAL_FROM_ISR();
-        const bool queued = tx_queue_[bus].push(frame);
-        if (!queued)
-            ++tx_drop_cnt_[bus];
+        // 先把积压帧尽量装进空闲邮箱: 保证先来先发, 也能在邮箱刚空出时腾出队列位置避免误丢帧
         FillMailboxes(handle_);
+        bool sent_or_queued = false;
+        if (tx_queue_[bus].Empty() && TryLoadMailbox(handle_, frame))
+        {
+            sent_or_queued = true;
+        }
+        else
+        {
+            sent_or_queued = tx_queue_[bus].Push(frame);
+            if (!sent_or_queued)
+                ++tx_drop_cnt_[bus];
+        }
         taskEXIT_CRITICAL_FROM_ISR(mask);
-        return queued;
+        return sent_or_queued;
     }
 
     uint8_t CanInstance::BusIndex([[maybe_unused]] const CAN_HandleTypeDef *handle)
     {
 #ifdef CAN2
-        // CAN1 是 CMSIS 把外设寄存器地址转成指针的宏, 比较外设只能这样写
-        return handle->Instance == CAN1 ? 0 : 1; // NOLINT(performance-no-int-to-ptr)
+        return handle->Instance == CAN1 ? 0 : 1;
 #else
         return 0;
 #endif
@@ -92,8 +100,6 @@ namespace sal
             if (NVIC_GetPriority(irq) < configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY)
                 DEBUG_DEADLOCK("[sal::CanInstance] CAN IRQ priority above FreeRTOS max syscall priority");
         }
-        for (auto &queue : tx_queue_)
-            queue.resize(CAN_TX_FIFO_SIZE);
 
 #ifndef CAN2
         HAL_CAN_Start(&hcan);
@@ -147,22 +153,28 @@ namespace sal
         HAL_CAN_ConfigFilter(handle_, &filter_cfg);
     }
 
+    bool CanInstance::TryLoadMailbox(CAN_HandleTypeDef *hcan, CanMsg &frame)
+    {
+        if (HAL_CAN_GetTxMailboxesFreeLevel(hcan) == 0)
+            return false;
+        CAN_TxHeaderTypeDef header{};
+        header.StdId = frame.std_id;
+        header.IDE = CAN_ID_STD;
+        header.RTR = CAN_RTR_DATA;
+        header.DLC = frame.len;
+        uint32_t mailbox = 0;
+        return HAL_CAN_AddTxMessage(hcan, &header, frame.data, &mailbox) == HAL_OK;
+    }
+
     void CanInstance::FillMailboxes(CAN_HandleTypeDef *hcan)
     {
-        LoopQueue<CanMsg> &queue = tx_queue_[BusIndex(hcan)];
-        while (!queue.empty() && HAL_CAN_GetTxMailboxesFreeLevel(hcan) > 0)
+        TxQueue &queue = tx_queue_[BusIndex(hcan)];
+        while (!queue.Empty())
         {
-            CanMsg &frame = queue.front();
-            CAN_TxHeaderTypeDef header{};
-            header.StdId = frame.std_id;
-            header.IDE = CAN_ID_STD;
-            header.RTR = CAN_RTR_DATA;
-            header.DLC = frame.len;
-            uint32_t mailbox = 0;
             // 有空邮箱时 HAL 只在外设没启动时拒绝; 帧留在队首, 下一次发送或发送完成中断时再装
-            if (HAL_CAN_AddTxMessage(hcan, &header, frame.data, &mailbox) != HAL_OK)
+            if (!TryLoadMailbox(hcan, queue.Front()))
                 return;
-            queue.popout();
+            queue.Pop();
         }
     }
 
