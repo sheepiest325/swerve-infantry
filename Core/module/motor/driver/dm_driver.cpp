@@ -56,7 +56,7 @@ void DmDriver::SetOutput(float output) {
 }
 
 // ---- 位置速度模式 ----
-void DmDriver::SetPosVelOutput(float pos_rad, float vel_rad_s) {
+void DmDriver::SetPosVelOutput(float pos_rad, float vel_rad_s) {  // NOLINT(bugprone-easily-swappable-parameters)
     if (mode_ != DmControlMode::POSITION_VELOCITY)
         return;
     const float vel = math::ClampAbs(std::fabs(vel_rad_s), v_max_);
