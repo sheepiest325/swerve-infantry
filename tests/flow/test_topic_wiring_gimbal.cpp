@@ -139,8 +139,9 @@ TEST(TopicWiringGimbal, Pitch1UncalibratedIsDisabledAndSilent) {
     gimbal_cmd_topic.Publish(MakeGyroCmd(0.0f, 0.0f));
     StepOnline(5);
     for (const auto& f : test::SentCanFrames()) {
-        if (f.handle == &PITCH_CAN_HANDLE && f.std_id == PITCH1_DM_TX_ID)
+        if (f.handle == &PITCH_CAN_HANDLE && f.std_id == PITCH1_DM_TX_ID) {
             EXPECT_TRUE(IsModeFrame(f)) << "uncalibrated pitch1 sent a position frame";
+        }
     }
 }
 
