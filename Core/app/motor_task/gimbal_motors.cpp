@@ -143,11 +143,10 @@ void GimbalMotors::Tick(float dt) {
 
     // ---- 一级 Pitch ----
     // 每拍都发位置帧: 达妙通讯丢失保护会在收不到指令时退出使能 (手册 P9)
+    // 卸力时转到哪个位置由 robot_task 决定 (见 cmd.pitch1), 这里只执行
     pitch1_->TickOffline();
-    if (PITCH1_CALIBRATED) {
-        const Pitch1Pos pos = active ? cmd_cache_.pitch1 : Pitch1Pos::STOW;
-        pitch1_->SetPosVelOutput(Pitch1Target(pos), PITCH1_SPEED);
-    }
+    if (PITCH1_CALIBRATED)
+        pitch1_->SetPosVelOutput(Pitch1Target(cmd_cache_.pitch1), PITCH1_SPEED);
 
     // ---- 反馈 (gimbal_feed_topic 的唯一写者) ----
     GimbalFeedData feed{};
