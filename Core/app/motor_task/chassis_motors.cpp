@@ -105,7 +105,6 @@ void ChassisMotors::PublishFeed() {
 
 // ---- Tick ----
 
-// dt (s) 与 big_yaw_rel_deg 量纲不同, 名字可区分, 不为这条检查引入强类型
 void ChassisMotors::Tick(float dt, float big_yaw_rel_deg, bool big_yaw_closed) {  // NOLINT(bugprone-easily-swappable-parameters)
     // 遥控离线 / 双板通信断开由命令发布者转成 ZERO_FORCE, 这里只看模式
     cmd_reader_->Read(cmd_cache_);

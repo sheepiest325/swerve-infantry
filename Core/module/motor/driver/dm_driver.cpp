@@ -56,7 +56,6 @@ void DmDriver::SetOutput(float output) {
 }
 
 // ---- 位置速度模式 ----
-// 参数名带单位, 顺序与手册帧格式一致 (p_des, v_des)
 void DmDriver::SetPosVelOutput(float pos_rad, float vel_rad_s) {  // NOLINT(bugprone-easily-swappable-parameters)
     if (mode_ != DmControlMode::POSITION_VELOCITY)
         return;
