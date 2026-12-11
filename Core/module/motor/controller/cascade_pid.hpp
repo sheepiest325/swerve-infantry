@@ -91,6 +91,12 @@ public:
         return output;
     }
 
+    /// 清两环的积分与微分历史
+    void Reset() {
+        speed_pid_.Reset();
+        angle_pid_.Reset();
+    }
+
     void SetLoopMode(uint8_t mode) { loop_mode_ = mode; }
     uint8_t GetLoopMode() const { return loop_mode_; }
 

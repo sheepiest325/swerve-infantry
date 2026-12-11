@@ -38,19 +38,14 @@ void BigYawMotors::Init() {
 void BigYawMotors::Tick(float dt) {
     const bool fresh = cmd_reader_->Read(cmd_cache_);
 
-    // 保持计数每拍都要跑, 否则卸力期间上线的电机要等满保持期才能接管
-    const bool ready = hold_.Update(yaw_->IsOnline());
-    const bool on = ready && cmd_cache_.small_yaw_online &&
-                    cmd_cache_.mode != ChassisMode::ZERO_FORCE;
+    const bool want_on = cmd_cache_.small_yaw_online &&
+                         cmd_cache_.mode != ChassisMode::ZERO_FORCE;
 
     const float total = yaw_->Measure().total_angle;
-    if (on) {
-        if (!on_) {
-            // 上力边沿清积分, 防止残留积分让云台突跳
-            yaw_->GetController().AnglePid().Reset();
-            yaw_->GetController().SpeedPid().Reset();
-        }
-        if (!on_ || fresh) {
+    if (want_on) {
+        // 上一拍没在出力 (刚上力或刚恢复在线) 时目标从当前角重算;
+        // 出力中只在收到新命令时重算, 两帧命令之间目标不动
+        if (!yaw_->IsActive() || fresh) {
             // 小 Yaw 逆时针偏 θ → 大 Yaw 逆时针转 θ; 编码器增量 = YAW_ENCODER_DIR × 逆时针角
             ref_deg_ = total + YAW_ENCODER_DIR * cmd_cache_.small_yaw_rel;
         }
@@ -60,7 +55,6 @@ void BigYawMotors::Tick(float dt) {
         // 失能时保持 DM 使能, Update 下发 MIT 零力矩 (等效卸力)
         yaw_->Disable();
     }
-    on_ = on;
 
     yaw_->Update(dt);
 

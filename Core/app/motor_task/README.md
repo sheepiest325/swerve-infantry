@@ -25,6 +25,8 @@
 2. 调用各子系统 `Tick(dt)` (全部 1 kHz); `BigYawMotors` 先于 `ChassisMotors`, 底盘本拍用它的夹角与闭环状态
 3. 统一 `FlushAll()` 发送所有驱动类型的控制帧
 
+所有套 `Motor` 的电机都由 `Motor` 负责上线保持 (连续在线满 20 拍才出力) 和开始出力那一拍清 PID 状态, 子系统只决定 `Enable` / `Disable` 和目标值。
+
 ## 代码结构
 
 | 文件 | 说明 |
@@ -34,7 +36,6 @@
 | `chassis_motors.hpp/cpp` | 底盘 4×M3508 驱动 + 4×GM6020 舵向, 舵轮解算 |
 | `big_yaw_motors.hpp/cpp` | 大 Yaw DM4310 (MIT 力矩), 编码器跟随小 Yaw |
 | `gimbal_motors.hpp/cpp` | 小 Yaw + 二级 Pitch DM4310 (MIT 力矩, IMU 串级) + 一级 Pitch DM4310 (位置速度模式) |
-| `online_hold.hpp` | 电机上线保持计数 (首帧/恢复后满 20 ms 才上力) |
 | `shoot_motors.hpp/cpp` | 发射 2×M3508 摩擦轮 + 1×DM4310 拨弹盘 |
 
 ## 子系统
@@ -56,7 +57,7 @@
   - 达妙上位机 PMAX/VMAX/TMAX 须与 `robot_def.hpp` 的 `YAW_DM_P/V/T_MAX` 一致
 - 每收到一帧新命令, 目标 = 当前编码器角 + `YAW_ENCODER_DIR × small_yaw_rel`, 把小 Yaw 拉回中位
 - 卸力: 命令 ZERO_FORCE、`small_yaw_online` 为 false (含通信断开)、未满上线保持期.
-  卸力时保持 DM 使能并下发零力矩; 上力边沿清积分
+  卸力时保持 DM 使能并下发零力矩
 
 ### GimbalMotors (云台板)
 
@@ -103,7 +104,9 @@ Motor<DjiDriver, CascadePid>
 │    ├─ speed_pid_ (PidController) ← 速度环参数
 │    └─ angle_pid_ (PidController) ← 角度环参数
 ├─ ref_                            ← 当前设定值
-└─ enabled_
+├─ enabled_                        ← 子系统要求出力
+├─ active_                         ← 实际在出力 (使能且在线满保持期)
+└─ online_ticks_                   ← 连续在线拍数
 ```
 
 ### Watch 变量 (以左前驱动为例, GDB 中 std::array 元素路径为 `modules_._M_elems[0]`)

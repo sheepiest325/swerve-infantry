@@ -123,30 +123,17 @@ void GimbalMotors::Tick(float dt) {
 
     // ---- 小 Yaw ----
     // 失能时保持 DM 使能, 下发 MIT 零力矩 (等效卸力)
-    // 保持计数每拍都要跑 (写在 && 左侧), 卸力期间上线的电机才能在上力时立即接管
-    const bool yaw_on = yaw_hold_.Update(small_yaw_->IsOnline()) && active;
-    if (yaw_on) {
-        if (!yaw_on_) {
-            // 上力边沿 (模式或在线) 清积分, 防止残留积分让云台突跳
-            small_yaw_->GetController().AnglePid().Reset();
-            small_yaw_->GetController().SpeedPid().Reset();
-        }
+    if (active) {
         small_yaw_->Enable();
         small_yaw_->SetRef(cmd_cache_.yaw);
     } else {
         small_yaw_->Disable();
     }
-    yaw_on_ = yaw_on;
     // 方向系数在 PID 之后乘: PID 在 IMU 坐标系里算, 电机力矩方向由安装决定
     small_yaw_->ApplyOutput(SMALL_YAW_MOTOR_DIR * small_yaw_->ComputeOutput(dt));
 
     // ---- 二级 Pitch ----
-    const bool pitch_on = pitch_hold_.Update(pitch_->IsOnline()) && active;
-    if (pitch_on) {
-        if (!pitch_on_) {
-            pitch_->GetController().AnglePid().Reset();
-            pitch_->GetController().SpeedPid().Reset();
-        }
+    if (active) {
         CascadeRef ref{};
         ref.target      = cmd_cache_.pitch;
         ref.feedforward = PITCH_GRAVITY_FF *
@@ -156,7 +143,6 @@ void GimbalMotors::Tick(float dt) {
     } else {
         pitch_->Disable();
     }
-    pitch_on_ = pitch_on;
     pitch_->ApplyOutput(PITCH_MOTOR_DIR * pitch_->ComputeOutput(dt));
 
     // ---- 一级 Pitch ----
@@ -173,6 +159,6 @@ void GimbalMotors::Tick(float dt) {
     feed.pitch         = ins_cache_.euler[1];
     feed.small_yaw_rel = swerve::NormalizeDeg(
         SMALL_YAW_ENCODER_DIR * (small_yaw_->Measure().total_angle - SMALL_YAW_ZERO_DEG));
-    feed.yaw_online    = yaw_on;  // 在线且闭环中; 卸力时大 Yaw 与底盘不得跟随
+    feed.yaw_online    = small_yaw_->IsActive();  // 在线且闭环中; 卸力时大 Yaw 与底盘不得跟随
     gimbal_feed_topic.Publish(feed);
 }

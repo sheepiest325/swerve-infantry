@@ -61,6 +61,12 @@ public:
         return output;
     }
 
+    /// 清两环的积分与微分历史
+    void Reset() {
+        pos_pid_.Reset();
+        vel_pid_.Reset();
+    }
+
     PidController& PosPid() { return pos_pid_; }
     PidController& VelPid() { return vel_pid_; }
 

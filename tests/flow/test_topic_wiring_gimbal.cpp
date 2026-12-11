@@ -7,6 +7,9 @@
 #include "robot_topics.hpp"
 #include "mit_codec.hpp"
 #include "dm_driver.hpp"
+#include "dji_driver.hpp"
+#include "motor.hpp"
+#include "cascade_pid.hpp"
 #include "sal_dwt.h"
 #include "fake_sal_test_api.hpp"
 
@@ -112,6 +115,15 @@ void StepOnline(int n, float small_yaw_deg = 0.0f) {
         InjectPitch();
         StepMotorTask();
     }
+}
+
+// 注入发射电机反馈: 摩擦轮 M3508 (rx 0x200+id, 全零 = 静止), 拨弹盘 DM (角度 0)
+void InjectShootFeedback() {
+    const uint8_t zero[8] = {};
+    test::InjectCanRx(&FRICTION_CAN_HANDLE, 0x200u + FRICTION_L_MOTOR_ID, zero);
+    test::InjectCanRx(&FRICTION_CAN_HANDLE, 0x200u + FRICTION_R_MOTOR_ID, zero);
+    InjectDmFeedback(&LOADER_CAN_HANDLE, LOADER_DM_CAN_ID, LOADER_DM_MST_ID,
+                     dm_motor::P_MAX, dm_motor::V_MAX, dm_motor::T_MAX, 0.0f);
 }
 
 GimbalCmdData MakeGyroCmd(float yaw, float pitch) {
@@ -221,6 +233,13 @@ TEST(TopicWiringGimbal, ShootCmdDrivesFrictionAndLoader) {
     cmd.load_mode     = LoaderMode::BURST;
     cmd.rest_heat     = 255;
     shoot_cmd_topic.Publish(cmd);
+    // 发射电机连续在线满保持期后才出力
+    for (uint16_t i = 0; i < Motor<DjiDriver, CascadePid>::ONLINE_HOLD_TICKS; ++i) {
+        InjectShootFeedback();
+        StepMotorTask();
+    }
+    test::ResetFakeRecords();
+    InjectShootFeedback();
     StepMotorTask();
     // 摩擦轮 M3508 id5/6 → CAN2 0x1FF 偏移 0/2 (对转)
     EXPECT_GT(LastOutput(&FRICTION_CAN_HANDLE, 0x1FF, 0), 0);

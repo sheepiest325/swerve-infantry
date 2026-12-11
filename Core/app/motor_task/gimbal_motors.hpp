@@ -6,7 +6,6 @@
 #include "topic.hpp"
 #include "robot_topics.hpp"
 #include "ins_data.hpp"
-#include "online_hold.hpp"
 
 /// 云台电机执行层 (云台板, motor_task 独占, 外部通过 gimbal_cmd_topic 下发命令)
 ///
@@ -18,7 +17,7 @@
 ///         Tick() → gimbal_feed_topic (IMU 姿态 + 小 Yaw 编码器相对角, 供 robot_task 与大 Yaw 跟随)
 ///
 /// 断线行为:
-///   小 Yaw / 二级 Pitch 掉线 → 该轴零力矩; 重新在线满 OnlineHold 保持期后清积分接管
+///   小 Yaw / 二级 Pitch 掉线 → 该轴零力矩; 重新在线满保持期后清积分接管 (见 Motor)
 ///   命令 ZERO_FORCE → 两个 MIT 轴零力矩, 一级 Pitch 转到收起位
 ///   PITCH1_CALIBRATED 为 false → 一级 Pitch 构造后立即失能, 不发位置帧
 class GimbalMotors {
@@ -40,9 +39,4 @@ private:
     // IMU 角速度换算到 PID 单位 (deg/s); feedback_override 指向这两个成员
     float yaw_rate_dps_   = 0;
     float pitch_rate_dps_ = 0;  // 低通后
-
-    OnlineHold yaw_hold_{};
-    OnlineHold pitch_hold_{};
-    bool yaw_on_   = false;
-    bool pitch_on_ = false;
 };

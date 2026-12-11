@@ -2,6 +2,7 @@
 
 #include "motor_measure.hpp"
 
+#include <cstdint>
 #include <type_traits>
 
 /// 编译期检查 Driver 接口
@@ -34,12 +35,21 @@ constexpr bool CheckControllerInterface() {
             std::declval<const typename C::Ref&>(),
             std::declval<const MotorMeasure&>(), 0.0f)), float>,
         "Controller must have float Compute(const Ref&, const MotorMeasure&, float)");
+    // Motor 在开始出力的那一拍调用, 清掉积分等历史状态
+    static_assert(std::is_same_v<decltype(std::declval<C>().Reset()), void>,
+        "Controller must have void Reset()");
     return true;
 }
 
 /// Motor 模板：组合 Driver（CAN 协议编解码）与 Controller（PID 算法）
 ///
 /// 零虚函数设计，编译器可完全内联 Controller 部分。
+///
+/// 出力条件: Enable() 且电机连续在线满 ONLINE_HOLD_TICKS 拍; 不满足时输出 0。
+/// 开始出力的那一拍 (使能边沿或掉线恢复) 调 Controller::Reset() 清历史状态,
+/// 从当前反馈接管, 不带着残留积分突跳。
+///
+/// 每控制周期只调一次 Update, 或一次 ComputeOutput + ApplyOutput: 在线计数按调用次数累加。
 ///
 /// 使用方式:
 ///   Motor<DjiDriver, CascadePid> m3508(dji_cfg, cascade_cfg);
@@ -59,6 +69,11 @@ class Motor {
 
 public:
     using Ref = typename Controller::Ref;
+
+    /// 连续在线满这么多拍才出力 (motor_task 1 kHz 下为 20 ms)。
+    /// 首帧反馈到达前 total_angle 为 0, 角度闭环会甩向错误位置;
+    /// 掉线恢复的头几拍, 上游目标还没跟上真实反馈
+    static constexpr uint16_t ONLINE_HOLD_TICKS = 20;
 
     /// 构造：分别传入 Driver 和 Controller 的配置
     template <typename DriverCfg, typename ControllerCfg>
@@ -88,37 +103,35 @@ public:
 
     // ---- 状态查询 ----
     bool IsOnline() const { return driver_.IsOnline(); }
+    /// 最近一次 Update / ComputeOutput 时是否在出力 (使能且在线满保持期)
+    bool IsActive() const { return active_; }
     const MotorMeasure& Measure() const { return driver_.Measure(); }
 
     // ---- 一步更新 ----
     /// Update = ComputeOutput + ApplyOutput
-    void Update(float dt) {
-        driver_.TickOffline();
-        if (!enabled_) {
-            driver_.SetOutput(0);
-            return;
-        }
-        float output = controller_.Compute(ref_, driver_.Measure(), dt);
-        driver_.SetOutput(output);
-    }
+    void Update(float dt) { ApplyOutput(ComputeOutput(dt)); }
 
     // ---- 两阶段 API（支持功率控制） ----
-    /// 计算 PID 输出，但不写入 Driver
+    /// 推进在线计数并计算 PID 输出，但不写入 Driver; 不出力时返回 0
     float ComputeOutput(float dt) {
         driver_.TickOffline();
-        if (!enabled_)
+        if (!driver_.IsOnline())
+            online_ticks_ = 0;
+        else if (online_ticks_ < ONLINE_HOLD_TICKS)
+            ++online_ticks_;
+
+        const bool active = enabled_ && online_ticks_ >= ONLINE_HOLD_TICKS;
+        if (active && !active_)
+            controller_.Reset();
+        active_ = active;
+
+        if (!active_)
             return 0;
         return controller_.Compute(ref_, driver_.Measure(), dt);
     }
 
-    /// 将输出写入 Driver（可能经过功率缩放后）
-    void ApplyOutput(float output) {
-        if (!enabled_) {
-            driver_.SetOutput(0);
-            return;
-        }
-        driver_.SetOutput(output);
-    }
+    /// 将输出写入 Driver（可能经过功率缩放后）; 不出力时写 0
+    void ApplyOutput(float output) { driver_.SetOutput(active_ ? output : 0); }
 
     // ---- 底层访问 ----
     Driver& GetDriver() { return driver_; }
@@ -131,4 +144,6 @@ private:
     Controller controller_{};
     Ref ref_{};
     bool enabled_ = false;
+    bool active_ = false;
+    uint16_t online_ticks_ = 0;
 };

@@ -109,6 +109,7 @@ rmec_add_test(test_pid
     ${RMEC_CORE}/module/algorithm/pid_controller.cpp
 )
 rmec_add_test(test_swerve_kinematics unit/test_swerve_kinematics.cpp)
+rmec_add_test(test_motor unit/test_motor.cpp)
 rmec_add_fake_test(test_float2str
     unit/test_float2str.cpp
     ${RMEC_CORE}/sal/log/log.cc
