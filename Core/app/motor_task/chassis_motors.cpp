@@ -90,7 +90,7 @@ void ChassisMotors::Init() {
         m.steer = new M(steer_drv, steer_cfg);
 
         m.pos              = def.pos;
-        m.steer_offset_deg = def.steer_offset_ecd * math::ECD_ANGLE_COEF;
+        m.steer_offset_deg = static_cast<float>(def.steer_offset_ecd) * math::ECD_ANGLE_COEF;
         m.drive_dir        = def.drive_dir;
     }
 }
@@ -105,7 +105,8 @@ void ChassisMotors::PublishFeed() {
 
 // ---- Tick ----
 
-void ChassisMotors::Tick(float dt, float big_yaw_rel_deg, bool big_yaw_closed) {
+// dt (s) 与 big_yaw_rel_deg 量纲不同, 名字可区分, 不为这条检查引入强类型
+void ChassisMotors::Tick(float dt, float big_yaw_rel_deg, bool big_yaw_closed) {  // NOLINT(bugprone-easily-swappable-parameters)
     // 遥控离线 / 双板通信断开由命令发布者转成 ZERO_FORCE, 这里只看模式
     cmd_reader_->Read(cmd_cache_);
     const bool enabled = (cmd_cache_.mode != ChassisMode::ZERO_FORCE);
