@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 
 namespace math {
@@ -28,6 +29,15 @@ inline constexpr float ClampAbs(float val, float limit) {
 // alpha = coef (0~1), coef 越大新值权重越大
 inline constexpr float LowPassFilter(float prev, float new_val, float coef) {
     return (1.0f - coef) * prev + coef * new_val;
+}
+
+// ---- 角度 ----
+/// 角度归一化到 [-180, 180] (deg)
+inline float NormalizeDeg(float deg) {
+    deg = std::fmod(deg, 360.0f);
+    if (deg > 180.0f)  deg -= 360.0f;
+    if (deg < -180.0f) deg += 360.0f;
+    return deg;
 }
 
 } // namespace math

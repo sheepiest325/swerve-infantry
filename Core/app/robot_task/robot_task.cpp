@@ -3,7 +3,6 @@
 #include "robot_def.hpp"
 #include "robot_topics.hpp"
 #include "math.hpp"
-#include "swerve_kinematics.hpp"
 #include "vision_task.hpp"
 #include "remote_task.hpp"
 #include "referee_task.hpp"
@@ -118,7 +117,7 @@ static void RobotTick() {
             // 视觉接管: 视觉给单圈绝对角 (rad), yaw 目标在 IMU 多圈系,
             // 取与当前 yaw 的劣弧差叠加, 避免多圈值与单圈值相差 360k 时转整圈
             const float vis_yaw_deg = vision.yaw * math::RAD_2_DEGREE;
-            yaw_target   = feed.yaw_total + swerve::NormalizeDeg(vis_yaw_deg - feed.yaw_total);
+            yaw_target   = feed.yaw_total + math::NormalizeDeg(vis_yaw_deg - feed.yaw_total);
             pitch_target = vision.pitch * math::RAD_2_DEGREE;
         } else {
             // 遥控器控制: 增量式. 右摇杆右推 → 俯视顺时针 (IMU yaw 逆时针正, 故减);

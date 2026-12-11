@@ -2,7 +2,6 @@
 #include "robot_def.hpp"
 #include "robot_topics.hpp"
 #include "math.hpp"
-#include "swerve_kinematics.hpp"
 
 #include <cmath>
 
@@ -154,7 +153,7 @@ void GimbalMotors::Tick(float dt) {
     GimbalFeedData feed{};
     feed.yaw_total     = ins_cache_.yaw_total;
     feed.pitch         = ins_cache_.euler[1];
-    feed.small_yaw_rel = swerve::NormalizeDeg(
+    feed.small_yaw_rel = math::NormalizeDeg(
         SMALL_YAW_ENCODER_DIR * (small_yaw_->Measure().total_angle - SMALL_YAW_ZERO_DEG));
     feed.yaw_online    = small_yaw_->IsActive();  // 在线且闭环中; 卸力时大 Yaw 与底盘不得跟随
     gimbal_feed_topic.Publish(feed);

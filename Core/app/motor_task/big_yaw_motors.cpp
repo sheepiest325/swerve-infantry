@@ -1,6 +1,6 @@
 #include "big_yaw_motors.hpp"
 #include "robot_def.hpp"
-#include "swerve_kinematics.hpp"
+#include "math.hpp"
 
 void BigYawMotors::Init() {
     cmd_reader_ = chassis_cmd_topic.Subscribe();
@@ -57,5 +57,5 @@ void BigYawMotors::Tick(float dt) {
 
     yaw_->Update(dt);
 
-    rel_deg_ = swerve::NormalizeDeg(YAW_ENCODER_DIR * (total - YAW_ZERO_DEG));
+    rel_deg_ = math::NormalizeDeg(YAW_ENCODER_DIR * (total - YAW_ZERO_DEG));
 }

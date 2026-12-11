@@ -31,14 +31,6 @@ struct SteerCmd {
     float drive_scale;  // 驱动轮速系数: 方向 (±1) × cos³(delta)
 };
 
-/// 角度归一化到 [-180, 180]
-inline float NormalizeDeg(float deg) {
-    deg = std::fmod(deg, 360.0f);
-    if (deg > 180.0f)  deg -= 360.0f;
-    if (deg < -180.0f) deg += 360.0f;
-    return deg;
-}
-
 /// 逆解: 机体速度 (vx, vy m/s; wz rad/s) → 各轮速度与朝向
 template <std::size_t N>
 std::array<WheelTarget, N> Inverse(float vx, float vy, float wz,
@@ -70,7 +62,7 @@ float Desaturate(std::array<WheelTarget, N>& wheels, float max_speed) {
 /// |误差| < align_deadband_deg 视为已对准 (cos³ 取 1), 避免四轮转速因微小误差不一致
 inline SteerCmd Optimize(float target_heading_deg, float current_heading_deg,
                          float align_deadband_deg) {
-    float err = NormalizeDeg(target_heading_deg - current_heading_deg);
+    float err = math::NormalizeDeg(target_heading_deg - current_heading_deg);
     float dir = 1.0f;
     if (err > 90.0f) {
         err -= 180.0f;

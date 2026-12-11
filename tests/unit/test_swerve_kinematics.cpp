@@ -24,13 +24,13 @@ float Cube(float x) { return x * x * x; }
 float CosDeg(float deg) { return std::cos(deg * math::DEGREE_2_RAD); }
 float SinDeg(float deg) { return std::sin(deg * math::DEGREE_2_RAD); }
 
-TEST(SwerveNormalize, WrapsIntoHalfOpenRange) {
-    EXPECT_NEAR(swerve::NormalizeDeg(0.0f), 0.0f, TOL);
-    EXPECT_NEAR(swerve::NormalizeDeg(190.0f), -170.0f, TOL);
-    EXPECT_NEAR(swerve::NormalizeDeg(-190.0f), 170.0f, TOL);
-    EXPECT_NEAR(swerve::NormalizeDeg(725.0f), 5.0f, TOL);
-    EXPECT_NEAR(swerve::NormalizeDeg(-725.0f), -5.0f, TOL);
-    EXPECT_NEAR(std::fabs(swerve::NormalizeDeg(540.0f)), 180.0f, TOL);
+TEST(MathNormalizeDeg, WrapsIntoHalfOpenRange) {
+    EXPECT_NEAR(math::NormalizeDeg(0.0f), 0.0f, TOL);
+    EXPECT_NEAR(math::NormalizeDeg(190.0f), -170.0f, TOL);
+    EXPECT_NEAR(math::NormalizeDeg(-190.0f), 170.0f, TOL);
+    EXPECT_NEAR(math::NormalizeDeg(725.0f), 5.0f, TOL);
+    EXPECT_NEAR(math::NormalizeDeg(-725.0f), -5.0f, TOL);
+    EXPECT_NEAR(std::fabs(math::NormalizeDeg(540.0f)), 180.0f, TOL);
 }
 
 TEST(SwerveInverse, PureForwardAllWheelsForward) {
