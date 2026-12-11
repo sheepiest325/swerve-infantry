@@ -25,6 +25,12 @@ set(RMEC_FAKE_SUPPORT
     ${CMAKE_CURRENT_SOURCE_DIR}/support/fake_sal/fake_sal_can.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/support/fake_sal/fake_task_manager.cc
 )
+# fake CanInstance 不走 HAL 发送队列, 不读 tx_header_ / tx_mailbox_ / CanMsg::instance;
+# Clang 在定义了全部成员函数的这个编译单元里会报 unused-private-field, GCC 没有这条告警
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/support/fake_sal/fake_sal_can.cc
+        PROPERTIES COMPILE_OPTIONS -Wno-unused-private-field)
+endif()
 
 # 内部: 建测试可执行目标
 # 被测 Core/ 源文件显式列出, 不 glob —— 哪些代码 host 可编译是显式契约
@@ -168,3 +174,30 @@ rmec_add_flow_test(test_topic_wiring_gimbal
     ${RMEC_MOTOR_TASK_DEPS}
 )
 target_compile_definitions(test_topic_wiring_gimbal PRIVATE GIMBAL_BOARD)
+# 底盘板: chassis_cmd_topic 由 comm_task 发布 (云台板帧还原), 功率字段取本板 referee_task
+rmec_add_flow_test(test_topic_wiring_chassis
+    flow/test_topic_wiring_chassis.cpp
+    ${RMEC_CORE}/app/motor_task/chassis_motors.cpp
+    ${RMEC_CORE}/app/motor_task/big_yaw_motors.cpp
+    ${RMEC_CORE}/app/comm_task/comm_task.cpp
+    ${RMEC_CORE}/app/referee_task/referee_task.cpp
+    ${RMEC_CORE}/app/daemon_task/daemon_task.cpp
+    ${RMEC_CORE}/module/referee/referee.cpp
+    ${RMEC_MOTOR_TASK_DEPS}
+)
+target_compile_definitions(test_topic_wiring_chassis PRIVATE CHASSIS_BOARD)
+target_include_directories(test_topic_wiring_chassis PRIVATE
+    ${RMEC_CORE}/app/comm_task
+    ${RMEC_CORE}/app/daemon_task
+    ${RMEC_CORE}/module/can_comm
+)
+# 云台板 comm_task: chassis_cmd_topic → 底盘板, 底盘板帧 → board_comm_topic
+rmec_add_flow_test(test_comm_task_gimbal
+    flow/test_comm_task_gimbal.cpp
+    ${RMEC_CORE}/app/comm_task/comm_task.cpp
+)
+target_compile_definitions(test_comm_task_gimbal PRIVATE GIMBAL_BOARD)
+target_include_directories(test_comm_task_gimbal PRIVATE
+    ${RMEC_CORE}/app/comm_task
+    ${RMEC_CORE}/module/can_comm
+)
