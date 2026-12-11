@@ -129,6 +129,15 @@ rmec_add_fake_test(test_referee_parser
     unit/test_referee_parser.cpp
     ${RMEC_CORE}/module/referee/referee.cpp
 )
+# 测真 sal_can.cc: 不链接替换 CanInstance 的 fake_sal_can.cc, HAL 由 fake_hal_can.cc 模拟
+_rmec_test_target(test_sal_can
+    unit/test_sal_can.cpp
+    ${RMEC_CORE}/sal/can/sal_can.cc
+    ${CMAKE_CURRENT_SOURCE_DIR}/support/fake_hal/fake_hal_can.cc
+    ${CMAKE_CURRENT_SOURCE_DIR}/support/fake_sal/fake_registers.cc
+)
+_rmec_fake_env(test_sal_can)
+gtest_discover_tests(test_sal_can)
 # robot_task 只在云台板和单板运行, 两种板型的裁判数据来源不同, 各建一个二进制
 rmec_add_flow_test(test_robot_task_modes
     flow/test_robot_task_modes.cpp

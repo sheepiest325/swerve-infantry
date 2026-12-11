@@ -27,7 +27,7 @@ void Float2Str(char *str, float va)
 {
     int flag = va < 0;
     int head = (int)va;
-    int point = (int)((va - head) * 1000);
+    int point = (int)((va - static_cast<float>(head)) * 1000);
     head = abs(head);
     point = abs(point);
     // 小数部分必须零填充到3位, 否则1.05会被格式化成"1.50"

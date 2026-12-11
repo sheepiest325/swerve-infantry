@@ -121,8 +121,6 @@ Core/
 │   │   │   └── mit_codec.hpp          # MIT 协议编解码工具
 │   │   └── controller/
 │   │       ├── cascade_pid.hpp        # 级联 PID (角度→速度, 前馈支持)
-│   │       ├── mpc_tracker.hpp        # MPC 轨迹跟踪 (位置+速度级联+前馈)
-│   │       ├── mit_passthrough.hpp    # MIT 直通 (无 PID, 透传力矩)
 │   │       └── feedback_override.hpp  # 外部反馈源覆盖 (如 IMU 替代编码器)
 │   │
 │   ├── algorithm/
@@ -211,9 +209,6 @@ graph TB
 ```cpp
 // 组合示例
 using DjiCascadeMotor = Motor<DjiDriver, CascadePid>;     // M3508/GM6020 + 级联 PID
-using DjiMitMotor     = Motor<DjiDriver, MitPassthrough>;  // DJI 电机 + 力矩直通
-using DjiMpcMotor     = Motor<DjiDriver, MpcTracker>;      // DJI 电机 + MPC 轨迹跟踪
-using DmTorqueMotor   = Motor<DmDriver, MitPassthrough>;   // 达妙 + 力矩直通
 using HtCascadeMotor  = Motor<HtDriver, CascadePid>;      // 海泰 + 级联 PID
 ```
 
@@ -261,8 +256,6 @@ DjiDriver::FlushAll();
 | Controller | Ref 类型 | 功能 |
 |------------|----------|------|
 | `CascadePid` | `CascadeRef{target, feedforward}` | 角度→速度级联 PID，支持前馈、反馈覆盖、模式切换 |
-| `MpcTracker` | `MpcRef{pos, vel, acc, ff_torque}` | 位置+速度级联+加速度前馈+力矩前馈 |
-| `MitPassthrough` | `float` | 直通，不做任何 PID 处理 |
 
 ### 3.4 SeqLock Topic 发布/订阅
 

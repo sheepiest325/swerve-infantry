@@ -81,8 +81,6 @@ Motor<Driver, Controller>
 | Controller | 功能 |
 |------------|------|
 | `CascadePid` | 级联角度→速度 PID |
-| `MitPassthrough` | MIT 协议透传 |
-| `MpcTracker` | MPC 轨迹跟踪 |
 
 ---
 

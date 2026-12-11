@@ -23,7 +23,7 @@
 
 - IWDG 只由 daemon_task 喂。比 daemon 优先级高的任务占住 CPU 超过超时才会复位；motor_task、comm_task 这类同级或更低优先级的任务卡住，不会复位。
 - 看门狗启动后，比 daemon 优先级高的任务里执行 `DEBUG_DEADLOCK` 会饿死 daemon，约 100～280 ms 后复位，不再停在死循环里打日志。初始化阶段的 `DEBUG_DEADLOCK` 发生在看门狗启动之前，不受影响。
-- 运行时栈水位没测过，需上板通过 `uxTaskGetStackHighWaterMark()` 实测。
+- 运行时栈水位没测过，CI 也不做静态栈检查。上板测：`Inc/FreeRTOSConfig.h` 没开 `INCLUDE_uxTaskGetStackHighWaterMark`，不能直接调 `uxTaskGetStackHighWaterMark()`；`configUSE_TRACE_FACILITY` 已是 1，可用 `vTaskGetInfo()` 读 `usStackHighWaterMark`，或用调试器的 FreeRTOS 任务视图看。只测到跑过的分支，模式切换、遥控掉线恢复、视觉上下线、裁判低频帧要都触发一遍再读数。
 
 ### CAN bus-off 后不恢复（评审指出，未核实）
 
@@ -42,7 +42,8 @@
 
 ## 没有使用方的代码
 
-- 模块：`HtDriver`、`LkDriver`、`MpcTracker`、`MitPassthrough`、`PowerLimiter` 和 `Rls2`、`KalmanFilter`、`RefereeUi` 在 app 里没有实例；motor_task 每拍仍调用 Ht、Lk 的 `FlushAll`。
+- 模块：`HtDriver`、`LkDriver`、`PowerLimiter` 和 `Rls2`、`KalmanFilter` 在 app 里没有实例；motor_task 每拍仍调用 Ht、Lk 的 `FlushAll`。
+- `Motor` 只传 Driver 配置的构造函数（Controller 默认构造）没有调用方，原来给已删除的 `MitPassthrough` 用。
 - Topic：`chassis_feed_topic` 固件里没有订阅者，宿主机测试 `test_topic_wiring` 靠它观察小陀螺和跟随的 `wz`；`board_comm_topic` 在底盘板上没有订阅者。
 - 字段：`Chassis2GimbalData` 里云台板只读热量、热量上限、机器人 ID、实测弹速、功率上限、缓冲能量和 `referee_online`，其余字段（42mm 热量、冷却值、等级、`power_output`、允许发弹量、金币、比赛阶段、增益、哨兵信息）没有读取方。删字段要两板同步重烧，按 CLAUDE.md 不为删单个字段改线协议，等有别的协议改动时一起删。
 

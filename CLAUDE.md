@@ -171,7 +171,8 @@ CI（`.github/workflows/ci.yml`）对每次推送和 PR 跑：
 
 ## 测试
 
-- `tests/unit/`：纯逻辑单测。`tests/flow/`：任务级数据流测试，用 `tests/support/` 下的假 SAL 注入 CAN/UART 帧、推进时间、断言发出的 CAN 帧。SAL 硬件外设层保持极薄、靠上板验证，不额外维护假 HAL 外设模拟器。
+- `tests/unit/`：纯逻辑单测。`tests/flow/`：任务级数据流测试，用 `tests/support/` 下的假 SAL 注入 CAN/UART 帧、推进时间、断言发出的 CAN 帧。
+- SAL 里自己维护队列或状态的外设，用最小的假 HAL 直接测真实实现：目前只有 CAN 发送队列（`tests/unit/test_sal_can.cpp`，假 HAL 在 `tests/support/fake_hal/fake_hal_can.cc`）。队列满、邮箱占满后逐个释放这类边界状态上板很难复现，靠这里覆盖。只把调用转给 HAL 的外设不造假 HAL，靠上板验证。
 - 被测的 `Core/` 源文件在 `tests/CMakeLists.txt` 里显式列出，不 glob；这份清单就是“哪些代码能在宿主机编译”的约定。
 - 数据流测试按板型各建一个二进制，用例共享任务静态状态、按声明顺序执行。
 - 修 Bug 补的测试，先在没修的代码上真实跑出失败，修完再跑通过（不要写完修复后再靠临时加 `&& false` 走形式）；做不到时说明原因。赛场间隙的紧急修复可以先修，下场后补测试。
