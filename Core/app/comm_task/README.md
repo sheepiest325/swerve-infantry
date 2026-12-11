@@ -4,10 +4,11 @@
 
 ## 工作流程
 
-### 初始化
+### 初始化 (在 `CommTaskStart()` 里, 调度器启动前)
 
 1. 根据 `robot_def.hpp` 中的 `COMM_CAN_HANDLE`, `COMM_BASE_TX_ID`, `COMM_BASE_RX_ID` 创建 `CanComm` 实例
 2. 配置 Daemon 超时 (10 tick @ 100Hz = 100 ms; 底盘板据此判断控制输入丢失)
+3. 订阅本板需要的 Topic (底盘板 `referee_topic`, 云台板 `chassis_cmd_topic`)
 
 ### 循环 (100 Hz)
 

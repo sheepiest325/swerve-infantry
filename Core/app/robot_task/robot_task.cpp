@@ -47,13 +47,6 @@ static float StickToUnit(int16_t ch) {
     return math::ClampAbs(static_cast<float>(ch) / CH_FULL_SCALE, 1.0f);
 }
 
-static void RobotInit() {
-    rc_reader          = remote_topic.Subscribe();
-    vision_reader      = vision_topic.Subscribe();
-    gimbal_feed_reader = gimbal_feed_topic.Subscribe();
-    referee_reader     = referee_topic.Subscribe();
-}
-
 static void RobotTick() {
     // 读取遥控器数据: 无新数据时保持上次有效帧 (任务 200Hz > 遥控 ~70Hz,
     // 若用局部零值会导致模式每周期抖回 ZERO_FORCE)
@@ -200,12 +193,17 @@ static void RobotTick() {
 }
 
 void RobotTaskStart() {
+    // 调度器启动前订阅 (Topic 时序约束)
+    rc_reader          = remote_topic.Subscribe();
+    vision_reader      = vision_topic.Subscribe();
+    gimbal_feed_reader = gimbal_feed_topic.Subscribe();
+    referee_reader     = referee_topic.Subscribe();
+
     static TaskManager robot_task({
         .name       = "robot",
         .stack_size = 128,
         .priority   = osPriorityAboveNormal,
         .period_ms  = ROBOT_PERIOD_MS,
-        .init_func  = RobotInit,
         .task_func  = RobotTick,
     });
 }

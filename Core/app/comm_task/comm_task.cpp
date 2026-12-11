@@ -17,27 +17,26 @@ static TopicReader<ChassisCmdData>*       chassis_cmd_reader;
 #endif
 
 void CommTaskStart() {
+    // 调度器启动前创建实例并订阅 (Topic 时序约束; new 不在多任务并发时调用)
+    CanCommConfig cfg{};
+    cfg.can_handle     = &COMM_CAN_HANDLE;
+    cfg.base_tx_id     = COMM_BASE_TX_ID;
+    cfg.base_rx_id     = COMM_BASE_RX_ID;
+    // 100 ms @ 100Hz daemon tick: 底盘板靠它判断控制输入丢失并卸力, 与遥控 daemon 同量级
+    cfg.daemon_timeout = 10;
+    comm = new CanComm<BoardCommTxData, BoardCommRxData>(cfg);
+
+#if defined(CHASSIS_BOARD)
+    ref_reader         = referee_topic.Subscribe();
+#elif defined(GIMBAL_BOARD)
+    chassis_cmd_reader = chassis_cmd_topic.Subscribe();
+#endif
+
     static TaskManager comm_task({
         .name       = "comm",
         .stack_size = 256,
         .priority   = osPriorityNormal,
         .period_ms  = 10,   // 100Hz 通信频率
-
-        .init_func = []() {
-            CanCommConfig cfg{};
-            cfg.can_handle     = &COMM_CAN_HANDLE;
-            cfg.base_tx_id     = COMM_BASE_TX_ID;
-            cfg.base_rx_id     = COMM_BASE_RX_ID;
-            // 100 ms @ 100Hz daemon tick: 底盘板靠它判断控制输入丢失并卸力, 与遥控 daemon 同量级
-            cfg.daemon_timeout = 10;
-            comm = new CanComm<BoardCommTxData, BoardCommRxData>(cfg);
-
-#if defined(CHASSIS_BOARD)
-            ref_reader         = referee_topic.Subscribe();
-#elif defined(GIMBAL_BOARD)
-            chassis_cmd_reader = chassis_cmd_topic.Subscribe();
-#endif
-        },
 
         .task_func = []() {
             // static 保持上次有效值, 避免 SeqLock 碰撞时发送全零帧
