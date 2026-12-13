@@ -90,7 +90,7 @@ void ChassisMotors::Init() {
         m.steer = new M(steer_drv, steer_cfg);
 
         m.pos              = def.pos;
-        m.steer_offset_deg = def.steer_offset_ecd * math::ECD_ANGLE_COEF;
+        m.steer_offset_deg = static_cast<float>(def.steer_offset_ecd) * math::ECD_ANGLE_COEF;
         m.drive_dir        = def.drive_dir;
     }
 }
@@ -105,13 +105,13 @@ void ChassisMotors::PublishFeed() {
 
 // ---- Tick ----
 
-void ChassisMotors::Tick(float dt, float big_yaw_rel_deg, bool big_yaw_closed) {
+void ChassisMotors::Tick(float dt, float big_yaw_rel_deg, bool big_yaw_closed) {  // NOLINT(bugprone-easily-swappable-parameters)
     // 遥控离线 / 双板通信断开由命令发布者转成 ZERO_FORCE, 这里只看模式
     cmd_reader_->Read(cmd_cache_);
     const bool enabled = (cmd_cache_.mode != ChassisMode::ZERO_FORCE);
 
     // 云台相对车头夹角 (逆时针正, ±180) = 大 Yaw 相对车头 + 小 Yaw 相对大 Yaw
-    gimbal_rel_deg_ = swerve::NormalizeDeg(big_yaw_rel_deg + cmd_cache_.small_yaw_rel);
+    gimbal_rel_deg_ = math::NormalizeDeg(big_yaw_rel_deg + cmd_cache_.small_yaw_rel);
 
     // 小陀螺 / 跟随都要大 Yaw 闭环 (此时小 Yaw 也在闭环, 云台系才有意义)
     const bool gimbal_ok = enabled && big_yaw_closed;
@@ -169,7 +169,7 @@ void ChassisMotors::Tick(float dt, float big_yaw_rel_deg, bool big_yaw_closed) {
         m.steer->Enable();
 
         const float total = m.steer->Measure().total_angle;
-        m.heading_deg  = swerve::NormalizeDeg(STEER_ANGLE_DIR * (total - m.steer_offset_deg));
+        m.heading_deg  = math::NormalizeDeg(STEER_ANGLE_DIR * (total - m.steer_offset_deg));
         m.target_speed = targets[i].speed;
 
         float steer_ref = total;  // 默认保持当前位置

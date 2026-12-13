@@ -285,19 +285,18 @@ void ChassisTask() {
 
 ## 离线检测
 
-每个 Driver 内置离线检测：
+每个 Driver 内置离线检测，`Motor` 据此决定是否出力，子系统不用自己判断在线：
 
 ```cpp
-// 查询电机是否在线
-if (motor.IsOnline()) {
-    motor.Update(dt);
-} else {
-    // 离线处理：电机停止、报警等
-    motor.Disable();
-}
+motor.Enable();     // 子系统只表达"要出力"
+motor.SetRef(ref);
+motor.Update(dt);   // 每拍都调用: 离线或在线未满保持期时输出 0
+if (!motor.IsActive()) { /* 本拍没在出力, 例如与它耦合的电机也该停 */ }
 ```
 
-离线阈值：`DjiDriver::OFFLINE_THRESHOLD = 100`（100次 TickOffline 未收到反馈视为离线）
+- 离线阈值：`DjiDriver::OFFLINE_THRESHOLD = 100`（100 次 TickOffline 未收到反馈视为离线）
+- 上线保持：连续在线满 `Motor::ONLINE_HOLD_TICKS`（20 拍）才出力
+- 开始出力的那一拍（使能边沿或掉线恢复）调用 `Controller::Reset()` 清积分
 
 ---
 

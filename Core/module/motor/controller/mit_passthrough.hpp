@@ -14,4 +14,7 @@ public:
     float Compute(const float& ref, const MotorMeasure& /*measure*/, float /*dt*/) {
         return ref;
     }
+
+    /// 无内部状态
+    void Reset() {}
 };

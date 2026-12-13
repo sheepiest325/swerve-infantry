@@ -38,7 +38,7 @@ int16_t LastFrictionOutput(uint8_t byte_offset) {
 float LastLoaderVel() {
     for (auto it = test::SentCanFrames().rbegin();
          it != test::SentCanFrames().rend(); ++it) {
-        if (it->handle == &hcan2 && it->std_id == LOADER_DM_TX_ID) {
+        if (it->handle == &hcan2 && it->std_id == 0x200u + LOADER_DM_CAN_ID) {
             float v = 0;
             std::memcpy(&v, it->data, sizeof(float));
             return v;
@@ -48,7 +48,27 @@ float LastLoaderVel() {
     return 0;
 }
 
+// 拨弹盘输出轴当前角度 (deg), 每拍随反馈注入
+float g_loader_deg = 0.0f;
+
+// 注入拨弹盘 DM 反馈: 输出轴绝对角度 deg → ±12.5rad 量程 16bit POS → D[1..2]
+// D[0]=状态|CAN_ID (高4位状态=0 正常, 低4位=0x7), 速度/扭矩/温度置零
+void InjectLoaderFeedback() {
+    float rad = g_loader_deg * 0.01745329252f;  // DEGREE_2_RAD
+    uint16_t pos = mit_codec::FloatToUint(rad, dm_motor::P_MIN, dm_motor::P_MAX, 16);
+    uint8_t frame[8] = {0x07,
+                        static_cast<uint8_t>(pos >> 8),
+                        static_cast<uint8_t>(pos & 0xFF),
+                        0, 0, 0, 0, 0};
+    test::InjectCanRx(&hcan2, LOADER_DM_MST_ID, frame);
+}
+
+// 每拍注入摩擦轮 (rx 0x200+id, 全零 = 静止) 与拨弹盘反馈, 保持电机在线后步进
 void PublishAndTick(const ShootCmdData& cmd) {
+    const uint8_t zero[8] = {};
+    test::InjectCanRx(&hcan2, 0x200u + FRICTION_L_MOTOR_ID, zero);
+    test::InjectCanRx(&hcan2, 0x200u + FRICTION_R_MOTOR_ID, zero);
+    InjectLoaderFeedback();
     shoot_cmd_topic.Publish(cmd);
     Shoot().Tick(0.001f);
     DjiDriver::FlushAll();
@@ -63,20 +83,11 @@ ShootCmdData MakeCmd(FrictionMode friction, LoaderMode load, uint8_t rest_heat =
     return cmd;
 }
 
-// 注入拨弹盘 DM 反馈: 输出轴绝对角度 deg → ±12.5rad 量程 16bit POS → D[1..2]
-// D[0]=状态|CAN_ID (高4位状态=0 正常, 低4位=0x7), 速度/扭矩/温度置零
-void InjectLoaderAngleDeg(float deg) {
-    float rad = deg * 0.01745329252f;  // DEGREE_2_RAD
-    uint16_t pos = mit_codec::FloatToUint(rad, dm_motor::P_MIN, dm_motor::P_MAX, 16);
-    uint8_t frame[8] = {0x07,
-                        static_cast<uint8_t>(pos >> 8),
-                        static_cast<uint8_t>(pos & 0xFF),
-                        0, 0, 0, 0, 0};
-    test::InjectCanRx(&hcan2, LOADER_DM_MST_ID, frame);
-}
-
 TEST(ShootLoader, InitAndAllStopSendsZero) {
     Shoot().Init();
+    // 电机连续在线满保持期, 后续用例一使能即出力
+    for (uint16_t i = 0; i < Motor<DjiDriver, CascadePid>::ONLINE_HOLD_TICKS; ++i)
+        PublishAndTick(MakeCmd(FrictionMode::OFF, LoaderMode::STOP));
     test::ResetFakeRecords();
     PublishAndTick(MakeCmd(FrictionMode::OFF, LoaderMode::STOP));
     EXPECT_EQ(LastFrictionOutput(FRICTION_L_OFF), 0);
@@ -99,7 +110,7 @@ TEST(ShootLoader, ReverseSpinsLoaderNegative) {
 }
 
 TEST(ShootLoader, SingleShotArmsOnEdgeOnly) {
-    // REVERSE → STOP 建立边沿基线 (total_angle 仍为 0, 未注入反馈)
+    // REVERSE → STOP 建立边沿基线 (反馈角度仍为 0)
     PublishAndTick(MakeCmd(FrictionMode::ON, LoaderMode::STOP));
 
     // STOP → SINGLE 边沿: 目标 = 当前(0) + 36°×1, 角度环输出正速度推进
@@ -109,7 +120,7 @@ TEST(ShootLoader, SingleShotArmsOnEdgeOnly) {
 
     // 电机转过一发还多 (50° > 36°), 继续保持 SINGLE:
     // 目标只在边沿设定一次, 不得随电机转动被推高 (回归: 单发变无限连转)
-    InjectLoaderAngleDeg(50.0f);
+    g_loader_deg = 50.0f;
     test::ResetFakeRecords();
     PublishAndTick(MakeCmd(FrictionMode::ON, LoaderMode::SINGLE));
     EXPECT_LT(LastLoaderVel(), 0.0f)

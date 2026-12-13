@@ -5,7 +5,6 @@
 #include "cascade_pid.hpp"
 #include "topic.hpp"
 #include "robot_topics.hpp"
-#include "online_hold.hpp"
 
 /// 大 Yaw (底盘板): DM4310 MIT 纯力矩, 用编码器跟随小 Yaw
 ///
@@ -25,7 +24,7 @@ public:
     /// 大 Yaw 相对车头夹角 (deg, 俯视逆时针正, ±180); 大 Yaw 离线时为冻结值
     float RelDeg() const { return rel_deg_; }
     /// 大 Yaw 在闭环中 (蕴含: 命令非 ZERO_FORCE 且小 Yaw 闭环, small_yaw_rel 有效)
-    bool IsClosedLoop() const { return on_; }
+    bool IsClosedLoop() const { return yaw_->IsActive(); }
 
 private:
     using YawM = Motor<DmDriver, CascadePid>;
@@ -34,8 +33,6 @@ private:
     TopicReader<ChassisCmdData>* cmd_reader_ = nullptr;
     ChassisCmdData cmd_cache_{};
 
-    OnlineHold hold_{};
-    bool  on_      = false;
     float ref_deg_ = 0;   // 电机多圈角目标 (deg)
     float rel_deg_ = 0;
 };

@@ -7,6 +7,9 @@
 #include "robot_topics.hpp"
 #include "mit_codec.hpp"
 #include "dm_driver.hpp"
+#include "dji_driver.hpp"
+#include "motor.hpp"
+#include "cascade_pid.hpp"
 #include "sal_dwt.h"
 #include "fake_sal_test_api.hpp"
 
@@ -22,6 +25,12 @@
 namespace {
 
 // flow 测试约束: 单二进制单次 init, 用例按声明顺序执行
+
+// 达妙发送帧 ID (手册 P7/P8): MIT = CAN_ID, 位置速度 = 0x100 + CAN_ID, 速度 = 0x200 + CAN_ID
+constexpr uint32_t SMALL_YAW_FRAME_ID = SMALL_YAW_DM_CAN_ID;
+constexpr uint32_t PITCH_FRAME_ID     = PITCH_DM_CAN_ID;
+constexpr uint32_t PITCH1_FRAME_ID    = 0x100 + PITCH1_DM_CAN_ID;
+constexpr uint32_t LOADER_FRAME_ID    = 0x200 + LOADER_DM_CAN_ID;
 
 int16_t LastOutput(CAN_HandleTypeDef* handle, uint32_t std_id, uint8_t byte_offset) {
     for (auto it = test::SentCanFrames().rbegin();
@@ -46,7 +55,7 @@ bool IsModeFrame(const test::CanFrame& f) {
 float LastLoaderVel() {
     for (auto it = test::SentCanFrames().rbegin();
          it != test::SentCanFrames().rend(); ++it) {
-        if (it->handle == &LOADER_CAN_HANDLE && it->std_id == LOADER_DM_TX_ID &&
+        if (it->handle == &LOADER_CAN_HANDLE && it->std_id == LOADER_FRAME_ID &&
             !(it->data[0] == 0xFF && it->data[1] == 0xFF)) {
             float v = 0;
             std::memcpy(&v, it->data, sizeof(float));
@@ -69,10 +78,10 @@ float LastMitTorque(CAN_HandleTypeDef* handle, uint32_t tx_id, float t_max) {
     return 0;
 }
 float SmallYawTorque() {
-    return LastMitTorque(&SMALL_YAW_CAN_HANDLE, SMALL_YAW_DM_TX_ID, SMALL_YAW_DM_T_MAX);
+    return LastMitTorque(&SMALL_YAW_CAN_HANDLE, SMALL_YAW_FRAME_ID, SMALL_YAW_DM_T_MAX);
 }
 float PitchTorque() {
-    return LastMitTorque(&PITCH_CAN_HANDLE, PITCH_DM_TX_ID, PITCH_DM_T_MAX);
+    return LastMitTorque(&PITCH_CAN_HANDLE, PITCH_FRAME_ID, PITCH_DM_T_MAX);
 }
 constexpr float TORQUE_LSB = 2.0f * SMALL_YAW_DM_T_MAX / 4095.0f;
 static_assert(SMALL_YAW_DM_T_MAX == PITCH_DM_T_MAX, "TORQUE_LSB 两轴共用");
@@ -114,6 +123,15 @@ void StepOnline(int n, float small_yaw_deg = 0.0f) {
     }
 }
 
+// 注入发射电机反馈: 摩擦轮 M3508 (rx 0x200+id, 全零 = 静止), 拨弹盘 DM (角度 0)
+void InjectShootFeedback() {
+    const uint8_t zero[8] = {};
+    test::InjectCanRx(&FRICTION_CAN_HANDLE, 0x200u + FRICTION_L_MOTOR_ID, zero);
+    test::InjectCanRx(&FRICTION_CAN_HANDLE, 0x200u + FRICTION_R_MOTOR_ID, zero);
+    InjectDmFeedback(&LOADER_CAN_HANDLE, LOADER_DM_CAN_ID, LOADER_DM_MST_ID,
+                     dm_motor::P_MAX, dm_motor::V_MAX, dm_motor::T_MAX, 0.0f);
+}
+
 GimbalCmdData MakeGyroCmd(float yaw, float pitch) {
     GimbalCmdData cmd{};
     cmd.mode   = GimbalMode::GYRO_MODE;
@@ -139,8 +157,9 @@ TEST(TopicWiringGimbal, Pitch1UncalibratedIsDisabledAndSilent) {
     gimbal_cmd_topic.Publish(MakeGyroCmd(0.0f, 0.0f));
     StepOnline(5);
     for (const auto& f : test::SentCanFrames()) {
-        if (f.handle == &PITCH_CAN_HANDLE && f.std_id == PITCH1_DM_TX_ID)
+        if (f.handle == &PITCH_CAN_HANDLE && f.std_id == PITCH1_FRAME_ID) {
             EXPECT_TRUE(IsModeFrame(f)) << "uncalibrated pitch1 sent a position frame";
+        }
     }
 }
 
@@ -220,6 +239,13 @@ TEST(TopicWiringGimbal, ShootCmdDrivesFrictionAndLoader) {
     cmd.load_mode     = LoaderMode::BURST;
     cmd.rest_heat     = 255;
     shoot_cmd_topic.Publish(cmd);
+    // 发射电机连续在线满保持期后才出力
+    for (uint16_t i = 0; i < Motor<DjiDriver, CascadePid>::ONLINE_HOLD_TICKS; ++i) {
+        InjectShootFeedback();
+        StepMotorTask();
+    }
+    test::ResetFakeRecords();
+    InjectShootFeedback();
     StepMotorTask();
     // 摩擦轮 M3508 id5/6 → CAN2 0x1FF 偏移 0/2 (对转)
     EXPECT_GT(LastOutput(&FRICTION_CAN_HANDLE, 0x1FF, 0), 0);

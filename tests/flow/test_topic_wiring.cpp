@@ -6,6 +6,9 @@
 #include "robot_def.hpp"
 #include "robot_topics.hpp"
 #include "mit_codec.hpp"
+#include "motor.hpp"
+#include "dji_driver.hpp"
+#include "cascade_pid.hpp"
 #include "sal_dwt.h"
 #include "fake_sal_test_api.hpp"
 
@@ -41,7 +44,7 @@ int16_t LastOutput(CAN_HandleTypeDef* handle, uint32_t std_id, uint8_t byte_offs
 float LastYawTorque() {
     for (auto it = test::SentCanFrames().rbegin();
          it != test::SentCanFrames().rend(); ++it) {
-        if (it->handle != &YAW_CAN_HANDLE || it->std_id != YAW_DM_TX_ID) continue;
+        if (it->handle != &YAW_CAN_HANDLE || it->std_id != YAW_DM_CAN_ID) continue;  // MIT 帧 ID = CAN_ID
         if (it->data[0] == 0xFF && it->data[1] == 0xFF && it->data[6] == 0xFF) continue;
         const uint16_t t = static_cast<uint16_t>(((it->data[6] & 0x0F) << 8) | it->data[7]);
         return mit_codec::UintToFloat(t, -YAW_DM_T_MAX, YAW_DM_T_MAX, 12);
@@ -154,11 +157,31 @@ void InjectSteersAtZero() {
     }
 }
 
+// 注入驱动 M3508 反馈 (rx 0x200+id): 全零 = 静止
+void InjectDrivesStopped() {
+    const uint8_t zero[8] = {};
+    for (uint8_t id : {DRIVE_LF_MOTOR_ID, DRIVE_RF_MOTOR_ID, DRIVE_LB_MOTOR_ID, DRIVE_RB_MOTOR_ID})
+        test::InjectCanRx(&CHASSIS_CAN_HANDLE, 0x200u + id, zero);
+}
+
+// 发布命令并步进 n 拍, 每拍注入舵向 (停在零位) 与驱动 (静止) 反馈, 保持在线
+void StepChassisOnline(const ChassisCmdData& cmd, int n) {
+    chassis_cmd_topic.Publish(cmd);
+    for (int i = 0; i < n; ++i) {
+        InjectSteersAtZero();
+        InjectDrivesStopped();
+        StepMotorTask();
+    }
+}
+
+// 电机连续在线满这么多拍才出力
+constexpr int kHoldTicks = Motor<DjiDriver, CascadePid>::ONLINE_HOLD_TICKS;
+
 TEST(TopicWiring, ForwardCmdDrivesAllDriveWheels) {
-    InjectSteersAtZero();
+    const auto cmd = MakeCmd(ChassisMode::NO_FOLLOW, 1.0f, 0);
+    StepChassisOnline(cmd, kHoldTicks);
     test::ResetFakeRecords();
-    chassis_cmd_topic.Publish(MakeCmd(ChassisMode::NO_FOLLOW, 1.0f, 0));
-    StepMotorTask();
+    StepChassisOnline(cmd, 1);
     // 驱动 M3508 id1-4: CAN1 0x200, 偏移 0/2/4/6; 舵向已对准, 四轮同向
     const int16_t lf = LastOutput(&CHASSIS_CAN_HANDLE, 0x200, 0);
     EXPECT_NE(lf, 0);
@@ -167,10 +190,10 @@ TEST(TopicWiring, ForwardCmdDrivesAllDriveWheels) {
 }
 
 TEST(TopicWiring, LateralCmdDrivesAllSteers) {
-    InjectSteersAtZero();
+    const auto cmd = MakeCmd(ChassisMode::NO_FOLLOW, 0, 1.0f);
+    StepChassisOnline(cmd, kHoldTicks);
     test::ResetFakeRecords();
-    chassis_cmd_topic.Publish(MakeCmd(ChassisMode::NO_FOLLOW, 0, 1.0f));
-    StepMotorTask();
+    StepChassisOnline(cmd, 1);
     // 横移: 各轮目标 ±90°, 舵向 GM6020 电流组 CAN2 0x1FE, id1-4 偏移 0/2/4/6
     for (uint8_t off : {0, 2, 4, 6})
         EXPECT_NE(LastOutput(&STEER_CAN_HANDLE, 0x1FE, off), 0) << "steer offset " << int(off);

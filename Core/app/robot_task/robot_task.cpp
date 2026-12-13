@@ -3,26 +3,15 @@
 #include "robot_def.hpp"
 #include "robot_topics.hpp"
 #include "math.hpp"
-#include "swerve_kinematics.hpp"
 #include "vision_task.hpp"
 #include "remote_task.hpp"
 #include "referee_task.hpp"
 #include "ins_task.hpp"
 
-// ======================== 灵敏度常量 ========================
+// ======================== 协议与任务常量 ========================
+// 手调参数 (灵敏度、阈值等) 在 robot_def.hpp
 
-// 摇杆满杆对应的角速度 (deg/s)
-// yaw 须低于 SMALL_YAW_ANGLE_MAX_OUT (229.2 deg/s), 否则目标跑在电机前面, 松杆后继续追
-static constexpr float YAW_SENSITIVITY   = 200.0f;
-static_assert(YAW_SENSITIVITY < SMALL_YAW_ANGLE_MAX_OUT, "yaw 摇杆速度超过角度环限幅, 电机追不上");
-// 取自 Steer-Omni 云台工程: ch[3] × 0.0002 deg/tick @ 1 kHz, 满杆 660 → 132 deg/s
-static constexpr float PITCH_SENSITIVITY = 132.0f;
-static_assert(PITCH_SENSITIVITY < PITCH_ANGLE_MAX_OUT, "pitch 摇杆速度超过角度环限幅, 电机追不上");
-
-// 拨轮触发阈值 (满量程 660 的一半)
-static constexpr int16_t DIAL_THRESHOLD = 330;
-
-// 遥控器通道满杆值
+// 遥控器通道满杆值 (DT7 协议)
 static constexpr float CH_FULL_SCALE = 660.0f;
 
 // 任务周期
@@ -46,13 +35,6 @@ static GimbalMode last_mode = GimbalMode::ZERO_FORCE;
 static float StickToUnit(int16_t ch) {
     if (ch > -CHASSIS_RC_DEADBAND && ch < CHASSIS_RC_DEADBAND) return 0.0f;
     return math::ClampAbs(static_cast<float>(ch) / CH_FULL_SCALE, 1.0f);
-}
-
-static void RobotInit() {
-    rc_reader          = remote_topic.Subscribe();
-    vision_reader      = vision_topic.Subscribe();
-    gimbal_feed_reader = gimbal_feed_topic.Subscribe();
-    referee_reader     = referee_topic.Subscribe();
 }
 
 static void RobotTick() {
@@ -118,7 +100,7 @@ static void RobotTick() {
             // 视觉接管: 视觉给单圈绝对角 (rad), yaw 目标在 IMU 多圈系,
             // 取与当前 yaw 的劣弧差叠加, 避免多圈值与单圈值相差 360k 时转整圈
             const float vis_yaw_deg = vision.yaw * math::RAD_2_DEGREE;
-            yaw_target   = feed.yaw_total + swerve::NormalizeDeg(vis_yaw_deg - feed.yaw_total);
+            yaw_target   = feed.yaw_total + math::NormalizeDeg(vis_yaw_deg - feed.yaw_total);
             pitch_target = vision.pitch * math::RAD_2_DEGREE;
         } else {
             // 遥控器控制: 增量式. 右摇杆右推 → 俯视顺时针 (IMU yaw 逆时针正, 故减);
@@ -144,7 +126,7 @@ static void RobotTick() {
     vision::AimMode aim = (rc_online && rc.sw_r == remote::SwitchPos::UP)
                           ? vision::AimMode::AUTO_AIM
                           : vision::AimMode::OFF;
-    VisionSetMode(aim, vision::EnemyColor::UNKNOWN, 15.0f);
+    VisionSetMode(aim, vision::EnemyColor::UNKNOWN, VISION_BULLET_SPEED);
 
     // ---- 发布云台命令 ----
     GimbalCmdData cmd{};
@@ -201,12 +183,17 @@ static void RobotTick() {
 }
 
 void RobotTaskStart() {
+    // 调度器启动前订阅 (Topic 时序约束)
+    rc_reader          = remote_topic.Subscribe();
+    vision_reader      = vision_topic.Subscribe();
+    gimbal_feed_reader = gimbal_feed_topic.Subscribe();
+    referee_reader     = referee_topic.Subscribe();
+
     static TaskManager robot_task({
         .name       = "robot",
         .stack_size = 128,
         .priority   = osPriorityAboveNormal,
         .period_ms  = ROBOT_PERIOD_MS,
-        .init_func  = RobotInit,
         .task_func  = RobotTick,
     });
 }

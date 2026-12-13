@@ -42,18 +42,19 @@
 #define IMU_HEAT_TIM        htim10
 #define IMU_HEAT_CHANNEL    TIM_CHANNEL_1
 
-// 加热器 PID 参数
+// 加热器 PID: 输入 IMU 温度 (°C) → 输出 TIM10 比较值 (周期 5000, 2000 = 40% 占空比)
+// 增益单位约定见下方"底盘驱动电机 PID"
 #include <cstdint>
 inline constexpr float IMU_HEAT_KP             = 1000.0f;
 inline constexpr float IMU_HEAT_KI             = 20.0f;
 inline constexpr float IMU_HEAT_KD             = 0.0f;
-inline constexpr float IMU_HEAT_MAX_OUT        = 2000.0f;
-inline constexpr float IMU_HEAT_INTEGRAL_LIMIT = 300.0f;
-inline constexpr float IMU_HEAT_TARGET_TEMP    = 40.0f;
+inline constexpr float IMU_HEAT_MAX_OUT        = 2000.0f;   // 比较值
+inline constexpr float IMU_HEAT_INTEGRAL_LIMIT = 300.0f;    // 比较值
+inline constexpr float IMU_HEAT_TARGET_TEMP    = 40.0f;     // °C
 
 // IMU 预校准值 (PRE_CALIBRATED 模式直接使用, ONLINE 模式超时回退)
-inline constexpr float IMU_PRE_GYRO_OFFSET[3]  = {0.000994f, -0.004877f, 0.003771f};
-inline constexpr float IMU_PRE_G_NORM           = 9.8909f;
+inline constexpr float IMU_PRE_GYRO_OFFSET[3]  = {0.000994f, -0.004877f, 0.003771f};  // rad/s, 零偏
+inline constexpr float IMU_PRE_G_NORM           = 9.8909f;  // m/s², 静止时加速度模长
 
 // ======================== 遥控器 ========================
 
@@ -94,7 +95,7 @@ inline constexpr float TRACK_WIDTH             = 362.13f; // mm, 左右轮距
 inline constexpr float CENTER_GIMBAL_OFFSET_X  = 0.0f;    // mm
 inline constexpr float CENTER_GIMBAL_OFFSET_Y  = 0.0f;
 inline constexpr float RADIUS_WHEEL            = 60.0f;   // mm
-inline constexpr float REDUCTION_RATIO_WHEEL   = 19.0f;
+inline constexpr float REDUCTION_RATIO_WHEEL   = 19.0f;   // 电机转子转数 : 轮转数
 
 // 遥控器满杆对应的机体速度 (架空调试用, 偏保守)
 inline constexpr float CHASSIS_RC_MAX_V        = 1.5f;    // m/s
@@ -129,10 +130,10 @@ inline constexpr float DRIVE_RB_DIR            = -1.0f;
 
 // ======================== 发射 ========================
 
-inline constexpr float ONE_BULLET_DELTA_ANGLE  = 36.0f;   // 度
-inline constexpr float REDUCTION_RATIO_LOADER  = 1.0f;
-inline constexpr float FRICTION_DEFAULT_SPEED  = 5000.0f;
-inline constexpr float LOADER_BURST_SPEED      = 720.0f;
+inline constexpr float ONE_BULLET_DELTA_ANGLE  = 36.0f;   // deg, 拨盘每发转角
+inline constexpr float REDUCTION_RATIO_LOADER  = 1.0f;    // 电机反馈转角 : 拨盘转角 (DM4310 反馈即输出轴)
+inline constexpr float FRICTION_DEFAULT_SPEED  = 5000.0f; // deg/s, 摩擦轮 M3508 转子目标转速
+inline constexpr float LOADER_BURST_SPEED      = 720.0f;  // deg/s, 拨盘连发 / 退弹转速 (36°/发 → 20 发/s)
 
 // ======================== 电机 CAN 句柄 ========================
 
@@ -146,12 +147,16 @@ inline constexpr float LOADER_BURST_SPEED      = 720.0f;
 
 // ======================== 底盘驱动电机 PID ========================
 
-// M3508 速度环 (输出单位: A)
+// PID 增益单位约定 (PidController 的积分乘 dt、微分除 dt):
+//   KP = 输出/输入, KI = 输出/(输入·s), KD = 输出·s/输入; 各环只写输入、输出单位
+//   MAX_OUT 与 INTEGRAL_LIMIT 的单位同输出
+
+// M3508 速度环: 输入转子转速 (deg/s) → 输出电流 (A)
 inline constexpr float CHASSIS_SPEED_KP          = 0.001f;
 inline constexpr float CHASSIS_SPEED_KI          = 0.002f;
 inline constexpr float CHASSIS_SPEED_KD          = 0.0f;
-inline constexpr float CHASSIS_SPEED_MAX_OUT     = 2.0f;    // C620 堵转 2.5A
-inline constexpr float CHASSIS_SPEED_INTEGRAL_LIMIT = 1.0f;
+inline constexpr float CHASSIS_SPEED_MAX_OUT     = 2.0f;    // A, C620 堵转 2.5A
+inline constexpr float CHASSIS_SPEED_INTEGRAL_LIMIT = 1.0f; // A
 
 // 功率模型: M3508 减速比 19:1, 输入已经是安培
 inline constexpr float CHASSIS_OUTPUT_TO_TORQUE =
@@ -165,20 +170,20 @@ inline constexpr uint8_t DRIVE_RB_MOTOR_ID = 4;
 
 // ======================== 底盘舵向电机 PID ========================
 
-// GM6020 角度环 (外环, 输出: deg/s 速度参考)
+// GM6020 角度环 (外环): 输入舵向角 (deg) → 输出速度参考 (deg/s)
 // 由参考项目换算: kp=5.3*6=31.8, kd=0.06*0.001*6=0.00036, max=2000*6=12000
 inline constexpr float STEER_ANGLE_KP             = 31.8f;
 inline constexpr float STEER_ANGLE_KI             = 0.0f;
 inline constexpr float STEER_ANGLE_KD             = 0.00036f;
 inline constexpr float STEER_ANGLE_MAX_OUT        = 12000.0f;  // deg/s
 
-// GM6020 速度环 (内环, 输出单位: A, 电流模式)
+// GM6020 速度环 (内环, 电流模式): 输入转速 (deg/s) → 输出电流 (A)
 // 由参考项目换算: kp=60/5461.3/6=0.00183, ki=0.36/0.001/5461.3/6=0.01099, max=16000/5461.3=2.93
 inline constexpr float STEER_SPEED_KP             = 0.00183f;
 inline constexpr float STEER_SPEED_KI             = 0.011f;
 inline constexpr float STEER_SPEED_KD             = 0.0f;
 inline constexpr float STEER_SPEED_MAX_OUT        = 2.93f;   // A
-inline constexpr float STEER_SPEED_INTEGRAL_LIMIT = 0.366f;  // 2000/5461.3
+inline constexpr float STEER_SPEED_INTEGRAL_LIMIT = 0.366f;  // A, 2000/5461.3
 
 // 舵向电机 GM6020 CAN ID (#1-#4, 电流模式命令帧 0x1FE, 反馈 0x205~0x208)
 inline constexpr uint8_t STEER_LF_MOTOR_ID = 1;
@@ -192,6 +197,7 @@ inline constexpr uint8_t STEER_RB_MOTOR_ID = 4;
 // 反馈用电机自身多圈角度 / 速度 (不用 IMU); 目标 = 当前角 + 小 Yaw 相对角 (把小 Yaw 拉回中位)
 // 初值与小 Yaw 相同 (同一来源换算, 见下方 SMALL_YAW_*)
 // TODO: 原工程反馈是 IMU, 换编码器跟随小 Yaw 后需重新整定
+// 角度环: 输入电机多圈角 (deg) → 输出速度参考 (deg/s); 速度环: 输入 deg/s → 输出力矩 (N·m)
 inline constexpr float YAW_ANGLE_KP              = 34.38f;
 inline constexpr float YAW_ANGLE_KI              = 0.0f;
 inline constexpr float YAW_ANGLE_KD              = 0.00573f;
@@ -215,6 +221,7 @@ inline constexpr float YAW_ENCODER_DIR           = -1.0f;
 // 换算到本框架 (deg, deg/s, PID 含 dt):
 //   角度 kp 0.6 rad/s/deg → ×57.3; kd 0.1/tick → ×0.001×57.3; 限幅 4 rad/s → 229 deg/s
 //   速度 kp 0.8 N·m/(rad/s) → ÷57.3; ki 0.0003/tick → ÷0.001÷57.3; 限幅 4 N·m, 积分 0.5 N·m
+// 角度环: 输入 IMU yaw (deg) → 输出速度参考 (deg/s); 速度环: 输入 deg/s → 输出力矩 (N·m)
 inline constexpr float SMALL_YAW_ANGLE_KP        = 34.38f;
 inline constexpr float SMALL_YAW_ANGLE_KI        = 0.0f;
 inline constexpr float SMALL_YAW_ANGLE_KD        = 0.00573f;
@@ -239,6 +246,7 @@ inline constexpr float SMALL_YAW_ENCODER_DIR     = 1.0f;
 // 初值由 Steer-Omni 云台工程 PITCH_4310P_* 换算 (方法同小 Yaw):
 //   角度 kp 0.7 → ×57.3; kd 0.01/tick → ×0.001×57.3; 限幅 5 rad/s → 286.5 deg/s
 //   速度 kp 1.1 → ÷57.3; ki 0.001/tick → ÷0.001÷57.3; 限幅 5 N·m, 积分 0.5 N·m
+// 角度环: 输入 IMU pitch (deg) → 输出速度参考 (deg/s); 速度环: 输入 deg/s → 输出力矩 (N·m)
 inline constexpr float PITCH_ANGLE_KP            = 40.11f;
 inline constexpr float PITCH_ANGLE_KI            = 0.0f;
 inline constexpr float PITCH_ANGLE_KD            = 0.000573f;
@@ -272,7 +280,7 @@ inline constexpr float PITCH1_LOWERED_RAD        = 0.0f;     // 放下 (左拨�
 inline constexpr float PITCH1_SPEED              = 3.0f;
 
 // ======================== 底盘跟随 (右拨杆上位) ========================
-// 云台相对车头夹角 (deg, 逆时针正) → 底盘 wz (rad/s, 逆时针正)
+// PID: 输入云台相对车头夹角 (deg, 逆时针正) → 输出底盘 wz (rad/s, 逆时针正)
 // 夹角 = 大 Yaw 相对车头 (大 Yaw 编码器) + 小 Yaw 相对大 Yaw (小 Yaw 编码器, 双板通信传来)
 inline constexpr float CHASSIS_FOLLOW_KP         = 0.05f;    // rad/s / deg  TODO: 实测整定
 inline constexpr float CHASSIS_FOLLOW_KI         = 0.0f;
@@ -285,17 +293,33 @@ inline constexpr float CHASSIS_SPIN_WZ           = 3.0f;     // rad/s, 逆时针
 // wz 斜坡 (所有模式): 0 → 3 rad/s 约 0.4 s
 inline constexpr float CHASSIS_WZ_ACCEL          = 8.0f;     // rad/s²
 
+// ======================== 操作手输入 (robot_task) ========================
+
+// 右摇杆满杆时云台目标的转动速度 (deg/s)
+// yaw 须低于 SMALL_YAW_ANGLE_MAX_OUT, 否则目标跑在电机前面, 松杆后继续追
+inline constexpr float YAW_SENSITIVITY           = 200.0f;   // deg/s
+static_assert(YAW_SENSITIVITY < SMALL_YAW_ANGLE_MAX_OUT, "yaw 摇杆速度超过角度环限幅, 电机追不上");
+// 取自 Steer-Omni 云台工程: ch[3] × 0.0002 deg/tick @ 1 kHz, 满杆 660 → 132 deg/s
+inline constexpr float PITCH_SENSITIVITY         = 132.0f;   // deg/s
+static_assert(PITCH_SENSITIVITY < PITCH_ANGLE_MAX_OUT, "pitch 摇杆速度超过角度环限幅, 电机追不上");
+
+// 拨轮超过此值触发连发 (下压) / 退弹 (上抬), 单位为通道值 (满量程 ±660), 取一半
+inline constexpr int16_t DIAL_THRESHOLD          = 330;
+
+// 发给视觉做弹道解算的弹速 (m/s); 固定值, 未接裁判系统实测弹速, 来源未记录
+inline constexpr float VISION_BULLET_SPEED       = 15.0f;    // m/s
+
 // ======================== 发射电机 PID ========================
 
-// 摩擦轮 M3508 — 速度环 (输出单位: A)
+// 摩擦轮 M3508 速度环: 输入转子转速 (deg/s) → 输出电流 (A)
 inline constexpr float FRICTION_SPEED_KP         = 0.0122f;
 inline constexpr float FRICTION_SPEED_KI         = 0.00122f;
 inline constexpr float FRICTION_SPEED_KD         = 0.0f;
-inline constexpr float FRICTION_SPEED_MAX_OUT    = 14.65f;
-inline constexpr float FRICTION_SPEED_INTEGRAL_LIMIT = 3.66f;
+inline constexpr float FRICTION_SPEED_MAX_OUT    = 14.65f;  // A
+inline constexpr float FRICTION_SPEED_INTEGRAL_LIMIT = 3.66f; // A
 
 // 拨弹盘 DM4310 — 速度模式: 电机内部跑速度环, 主控只做角度外环
-// 角度环 (输出: deg/s 速度设定值, 直接下发给电机速度模式)
+// 角度环: 输入拨盘转角 (deg) → 输出速度设定值 (deg/s, 直接下发给电机速度模式)
 inline constexpr float LOADER_ANGLE_KP           = 8.0f;
 inline constexpr float LOADER_ANGLE_KI           = 0.0f;
 inline constexpr float LOADER_ANGLE_KD           = 0.0f;
@@ -305,25 +329,19 @@ inline constexpr float LOADER_ANGLE_MAX_OUT      = 500.0f;  // deg/s, 单发/三
 inline constexpr uint8_t FRICTION_L_MOTOR_ID     = 5;
 inline constexpr uint8_t FRICTION_R_MOTOR_ID     = 6;
 
-// 拨弹盘 DM4310 CAN 配置 (达妙上位机设定值, CAN2 总线)
-//   达妙速度模式 (手册 P8): 控制帧 ID = 0x200 + CAN_ID, 数据 4 字节 float 速度
-//   反馈帧 ID = Master ID (MST_ID)
+// 拨弹盘 DM4310 CAN 配置 (达妙上位机设定值, CAN2 总线, 速度模式)
+//   帧 ID 由 DmDriver 按模式推出 (DmFrameId): 速度模式控制帧与使能帧 = 0x200 + CAN_ID = 0x207
 //   已避开 CAN2 上 DJI 占用: 命令 0x200/0x1FF, 反馈 0x201~0x206
 inline constexpr uint32_t LOADER_DM_CAN_ID       = 0x07;  // 电机 CAN_ID (SlaveID)
 inline constexpr uint32_t LOADER_DM_MST_ID       = 0x17;  // 反馈 Master ID
-inline constexpr uint32_t LOADER_DM_TX_ID        = 0x200 + LOADER_DM_CAN_ID;  // 速度帧 0x207
-// 速度模式: 使能帧和控制帧都发到 0x200+CAN_ID (MIT 模式才用基础 CAN_ID)
-inline constexpr uint32_t LOADER_DM_CMD_ID       = LOADER_DM_TX_ID;  // 0x207
 
 // ======================== 大 Yaw DM4310 (CAN2, MIT 模式) ========================
 //   达妙上位机需设置: 控制模式 MIT, CAN_ID = 0x0A, MST_ID = 0x1A,
 //   PMAX = 3.14159, VMAX = 30, TMAX = 10 (改动时与下方常量同步)
-//   MIT 模式控制帧与使能帧都发到 CAN_ID
+//   MIT 模式控制帧与使能帧都发到 CAN_ID (DmFrameId)
 //   避开 CAN2 上 DJI 占用: 命令 0x1FE/0x1FF/0x200/0x2FE/0x2FF, 反馈 0x205~0x208
 inline constexpr uint32_t YAW_DM_CAN_ID        = 0x0A;
 inline constexpr uint32_t YAW_DM_MST_ID        = 0x1A;
-inline constexpr uint32_t YAW_DM_TX_ID         = YAW_DM_CAN_ID;
-inline constexpr uint32_t YAW_DM_CMD_ID        = YAW_DM_CAN_ID;
 inline constexpr float    YAW_DM_P_MAX         = 3.14159f;  // rad
 inline constexpr float    YAW_DM_V_MAX         = 30.0f;     // rad/s
 inline constexpr float    YAW_DM_T_MAX         = 10.0f;     // N·m
@@ -334,27 +352,23 @@ inline constexpr float    YAW_DM_T_MAX         = 10.0f;     // N·m
 //   二级 Pitch: MIT 模式,      CAN_ID 0x02, MST_ID 0x12, PMAX 3.14159, VMAX 30, TMAX 10
 //   一级 Pitch: 位置速度模式, CAN_ID 0x03, MST_ID 0x13, PMAX 3.14159, VMAX 30, TMAX 10,
 //              阻尼因子设为非 0 正数 (DM-J4310-2EC 手册 P6)
-// 帧 ID (手册 P7): MIT 控制帧 = CAN_ID; 位置速度控制帧 = 0x100 + CAN_ID; 反馈帧 = MST_ID
-// 使能/失能/清错帧 ID 与该模式控制帧相同 (达妙调试助手说明书; 本工程拨盘速度模式同此用法)
+// 发送帧 ID 由 DmDriver 按模式推出 (DmFrameId): 小 Yaw 0x01, 二级 Pitch 0x02, 一级 Pitch 0x103; 反馈帧 = MST_ID
 // 云台板 CAN2 已占用: 摩擦轮 0x1FF / 0x205 / 0x206, 拨盘 0x207 / 0x17
 // 单板 (ONE_BOARD) 时还有舵向 0x1FE / 0x205~0x208 与大 Yaw 0x0A / 0x1A, 均不冲突
 inline constexpr uint32_t SMALL_YAW_DM_CAN_ID  = 0x01;
 inline constexpr uint32_t SMALL_YAW_DM_MST_ID  = 0x11;
-inline constexpr uint32_t SMALL_YAW_DM_TX_ID   = SMALL_YAW_DM_CAN_ID;
 inline constexpr float    SMALL_YAW_DM_P_MAX   = 3.14159f;  // rad
 inline constexpr float    SMALL_YAW_DM_V_MAX   = 30.0f;     // rad/s
 inline constexpr float    SMALL_YAW_DM_T_MAX   = 10.0f;     // N·m
 
 inline constexpr uint32_t PITCH_DM_CAN_ID      = 0x02;      // 二级 Pitch
 inline constexpr uint32_t PITCH_DM_MST_ID      = 0x12;
-inline constexpr uint32_t PITCH_DM_TX_ID       = PITCH_DM_CAN_ID;
 inline constexpr float    PITCH_DM_P_MAX       = 3.14159f;  // rad
 inline constexpr float    PITCH_DM_V_MAX       = 30.0f;     // rad/s
 inline constexpr float    PITCH_DM_T_MAX       = 10.0f;     // N·m
 
 inline constexpr uint32_t PITCH1_DM_CAN_ID     = 0x03;      // 一级 Pitch
 inline constexpr uint32_t PITCH1_DM_MST_ID     = 0x13;
-inline constexpr uint32_t PITCH1_DM_TX_ID      = 0x100 + PITCH1_DM_CAN_ID;  // 0x103
 inline constexpr float    PITCH1_DM_P_MAX      = 3.14159f;  // rad, 仅用于解码反馈
 inline constexpr float    PITCH1_DM_V_MAX      = 30.0f;     // rad/s
 inline constexpr float    PITCH1_DM_T_MAX      = 10.0f;     // N·m

@@ -55,8 +55,14 @@ bool                IsOnline() const;
 Controller 需提供:
 
 ```cpp
-float Compute(float ref, const MotorMeasure& measure, float dt);
+using Ref = ...;                                                  // 设定值类型
+float Compute(const Ref& ref, const MotorMeasure& measure, float dt);
+void  Reset();                                                    // Motor 开始出力那一拍调用, 清积分等历史
 ```
+
+## 出力条件
+
+`Enable()` 且电机连续在线满 `Motor::ONLINE_HOLD_TICKS` (20 拍) 才出力, 否则输出 0; 开始出力那一拍调 `Controller::Reset()`。`IsActive()` 返回最近一拍是否在出力。子系统不再自己做上线保持和清积分。
 
 ### CascadePid
 

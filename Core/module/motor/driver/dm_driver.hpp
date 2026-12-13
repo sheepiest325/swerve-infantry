@@ -39,6 +39,18 @@ enum class DmControlMode : uint8_t {
     POSITION_VELOCITY,
 };
 
+/// 控制帧与使能/失能/零位/清错帧的发送 ID (两者相同)。
+/// DM-J4310-2EC 手册 P7/P8: MIT = CAN_ID, 位置速度 = 0x100 + CAN_ID, 速度 = 0x200 + CAN_ID;
+/// 使能类帧与该模式控制帧同 ID 见达妙调试助手说明书
+inline constexpr uint32_t DmFrameId(DmControlMode mode, uint32_t can_id) {
+    switch (mode) {
+    case DmControlMode::POSITION_VELOCITY: return 0x100 + can_id;
+    case DmControlMode::VELOCITY:          return 0x200 + can_id;
+    case DmControlMode::MIT:
+    default:                               return can_id;
+    }
+}
+
 /// DM 电机 MIT 协议反馈（原始 float 值）
 struct DmFeedback {
     float position = 0;   // rad
@@ -51,10 +63,9 @@ struct DmFeedback {
 /// DM 电机驱动配置
 struct DmDriverConfig {
     CAN_HandleTypeDef* can_handle = nullptr;
-    uint32_t tx_id = 0;        // 控制帧发送 ID (MIT=CAN_ID; 位置速度=0x100+CAN_ID; 速度=0x200+CAN_ID)
-    uint32_t rx_id = 0;        // 反馈帧 ID (Master ID / MST_ID)
-    uint32_t cmd_id = 0;       // 使能/零位特殊帧发送 ID; 0 = 同 tx_id
-    DmControlMode mode = DmControlMode::MIT;
+    uint32_t can_id = 0;       // 达妙上位机设的 CAN_ID; 发送帧 ID 由驱动按 mode 推出, 见 DmFrameId
+    uint32_t rx_id = 0;        // 反馈帧 ID = 达妙上位机设的 Master ID (MST_ID)
+    DmControlMode mode = DmControlMode::MIT;  // 必须与达妙上位机里选的控制模式一致
     bool zero_on_init = false; // 构造时是否发送零位命令(写 Flash, 仅需绝对零位的场景开启)
 
     // MIT 映射范围 (对称 ±max), 必须与达妙上位机中该电机的 PMAX/VMAX/TMAX 一致,
@@ -144,7 +155,7 @@ private:
     float p_max_ = dm_motor::P_MAX;
     float v_max_ = dm_motor::V_MAX;
     float t_max_ = dm_motor::T_MAX;
-    uint32_t cmd_id_ = 0;        // 使能/零位帧发送 ID
+    uint32_t frame_id_ = 0;      // 控制帧与使能/零位帧的发送 ID, 见 DmFrameId
     uint8_t tx_len_ = 8;         // 控制帧 DLC (MIT/位置速度=8, 速度模式=4)
     uint8_t tx_buf_[8] = {};
     bool tx_pending_ = false;
