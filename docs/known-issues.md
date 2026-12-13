@@ -4,7 +4,7 @@
 
 每条写清：现象、位置、依据（核实到哪一步）。"已核实"指对照代码确认过，不等于上板测过。
 
-最近更新：2026-12-10，依据是对 `main`（e4e6cc0）及架构重构分支的代码审查。
+最近更新：2026-12-11，依据是对 `main`（e4e6cc0）及架构重构分支的代码审查，以及 CI 加固分支新增的测试和栈检查。
 
 ## 影响实车行为
 
@@ -15,6 +15,9 @@
 - ONE_BOARD 有裁判数据但不跑发射，所以任何实车配置下这段保护都不起作用。
 - 同一原因：发给视觉的敌方颜色恒为 UNKNOWN、弹速恒为 `VISION_BULLET_SPEED`。
 - `test_robot_task_modes` 把 `RefereeIsOnline()` 换成了可控桩，它通过不代表云台板上成立。
+- 接这条数据时要注意（`test_comm_task_gimbal`、`test_topic_wiring_chassis` 里核实过）：
+  - 云台板在收到底盘板任何一帧之前，每拍都向 `board_comm_topic` 发布全零的 `Chassis2GimbalData`：`CanComm::Recv()` 在一帧都没收到时也返回 true，之后每拍都返回 true，不表示有新数据。不能用"读到了数据"判断有效，要看双板通信是否在线；
+  - 底盘板裁判离线后，发给云台板的裁判字段保持最后一次的值，帧里没有字段表示底盘板裁判是否在线。
 - 待定：数据有效性怎么判断（双板通信在线、底盘板裁判在线），从未收到数据时是否按"台架调试不限制"处理。
 
 ### 右拨杆下位卸力时摩擦轮和拨盘仍能开（已核实，是否有意待确认）
@@ -36,7 +39,15 @@
 ### 没有看门狗和栈溢出检查（已核实）
 
 - 没有启用 IWDG；`FreeRTOSConfig.h` 没有定义 `configCHECK_FOR_STACK_OVERFLOW`。
-- robot_task、daemon_task 的栈是 128 words，实际水位未测（评审指出）。
+- 运行时栈水位没测过。CI 的静态栈检查只算调用图能看到的部分，不含库函数和函数指针调用。
+
+### 任务栈实际是 `stack_size` 标注值的 4 倍（已核实，未上板测）
+
+- `TaskConfig::stack_size` 注释写单位是 word，`TaskManager` 乘 4 当字节数填进 `osThreadDef_t.stacksize`。
+- 本工程的 `cmsis_os.c` 把这个值原样作为 `xTaskCreate` 的 `usStackDepth`，FreeRTOS 按 word 分配（`tasks.c` 乘 `sizeof(StackType_t)` = 4）。
+- 结果：实际栈 = `stack_size` × 4 word = `stack_size` × 16 字节。robot_task 标 128，实际 2048 字节。
+- 云台板 6 个任务的 `stack_size` 合计 1792，实际栈合计 28672 字节，都从 FreeRTOS 堆分配，堆总大小 40960 字节。
+- `.github/scripts/check_stack_usage.py` 按实际分配值比较。改 `TaskManager` 换算时要同步改脚本，脚本会核对 `TaskManager.hpp` 里那一行。
 
 ## 违反 CLAUDE.md 规范
 
@@ -65,6 +76,7 @@
 - Topic：`shoot_feed_topic` 没有发布者；`chassis_feed_topic`、`board_comm_topic` 没有订阅者。
 - 字段：`ShootCmdData` 的 `shoot_mode`、`lid_mode`、`bullet_speed`、`shoot_rate`；`Chassis2GimbalData` 云台板一个字段都没读。
 - `robot_def.hpp` 常量：`YAW_CHASSIS_ALIGN_ECD`、`YAW_ECD_GREATER_THAN_4096`、`CENTER_GIMBAL_OFFSET_X/Y`、`CHASSIS_RC_MAX_WZ`、`CHASSIS_OUTPUT_TO_TORQUE`（已核实）。
+- `sal_can.h` 的 `CanInstance` 成员：`tx_len_`、`busy_cnt_`、`wait_time_` 在 `sal_can.cc` 里没有读写；`fifo_timeout_us_` 只赋值不读取，`CanTransmit` 用的是参数 `block_timeout_us`（已核实）。
 
 ## 文档与代码不一致
 
@@ -72,4 +84,5 @@
 - `Core/module/can_comm/can_comm.md` 示例用 `chassis2gimbal_topic`，`Core/module/topic.md` 示例用 `imu_topic`，代码里都不存在（已核实）。
 - `Core/module/module.md` 是空文件（已核实）。
 - 大多数 module 目录同时有 `README.md` 和 `xxx.md`，内容重叠。
+- Daemon 超时比注释多一拍：双板通信注释写 100 ms，实际最后一帧后 daemon 跑满 11 拍（110 ms）才离线；裁判是 31 拍（310 ms）。从未上线转上线、离线后恢复，都要在帧到达后再等 daemon 跑一拍（`test_topic_wiring_chassis` 里核实过）。
 - `robot_topics.hpp` 写反馈 200 Hz，实际 motor_task 1 kHz 发布；`motor_task/README.md` 写拨盘切换 SPEED / ANGLE_SPEED，代码是 OPEN / ANGLE；`remote_task.hpp` 还写 `cmd_task`（评审指出）。
