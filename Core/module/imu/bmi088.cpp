@@ -139,32 +139,10 @@ void Bmi088::DecodeTemp(const uint8_t* buf) {
     data_.temperature = static_cast<float>(raw) * bmi088::TEMP_FACTOR + bmi088::TEMP_OFFSET;
 }
 
-// ========================= EXTI 回调 =========================
-
-void Bmi088::OnAccelDataReady() {
-    uint8_t buf[6] = {};
-    AccelRead(bmi088::ACCEL_XOUT_L, buf, 6);
-    DecodeAccel(buf);
-
-    uint8_t tbuf[2] = {};
-    AccelRead(bmi088::TEMP_M, tbuf, 2);
-    DecodeTemp(tbuf);
-
-    update_flag_.acc = 1;
-}
-
-void Bmi088::OnGyroDataReady() {
-    uint8_t buf[6] = {};
-    GyroRead(bmi088::GYRO_XL, buf, 6);
-    DecodeGyro(buf);
-    update_flag_.gyro = 1;
-}
-
 // ========================= 构造函数 =========================
 
 Bmi088::Bmi088(const Bmi088Config& cfg)
     : heat_target_temp_(cfg.heat_target_temp),
-      work_mode_(cfg.work_mode),
       cali_mode_(cfg.cali_mode),
       pre_cali_(cfg.pre_cali)
 {
@@ -208,26 +186,8 @@ Bmi088::Bmi088(const Bmi088Config& cfg)
     }
     ready_ = true; // 必须在 Calibrate() 之前置位: 校准内部依赖 Acquire() 读取原始数据
 
-    // 4. 临时切换阻塞模式执行校准
-    auto saved_mode = work_mode_;
-    work_mode_ = Bmi088WorkMode::BLOCK_PERIODIC;
+    // 4. 校准
     Calibrate();
-    work_mode_ = saved_mode;
-
-    // 5. 若为触发模式, 注册 EXTI
-    if (work_mode_ == Bmi088WorkMode::BLOCK_TRIGGER) {
-        sal::GpioInstance::GpioConfig acc_int_cfg{};
-        acc_int_cfg.port     = cfg.acc_int_port;
-        acc_int_cfg.pin      = cfg.acc_int_pin;
-        acc_int_cfg.exti_cbk = [this]() { OnAccelDataReady(); };
-        acc_int_ = new sal::GpioInstance(acc_int_cfg);
-
-        sal::GpioInstance::GpioConfig gyro_int_cfg{};
-        gyro_int_cfg.port     = cfg.gyro_int_port;
-        gyro_int_cfg.pin      = cfg.gyro_int_pin;
-        gyro_int_cfg.exti_cbk = [this]() { OnGyroDataReady(); };
-        gyro_int_ = new sal::GpioInstance(gyro_int_cfg);
-    }
 }
 
 // ========================= Acquire =========================
@@ -236,46 +196,21 @@ bool Bmi088::Acquire(Bmi088Data& out) {
     if (!ready_) // 初始化失败的传感器不可读, 防止上层拿到全零/垃圾数据当真值
         return false;
 
-    if (work_mode_ == Bmi088WorkMode::BLOCK_PERIODIC) {
-        // 阻塞读取
-        uint8_t buf[6] = {};
+    // 阻塞读取
+    uint8_t buf[6] = {};
 
-        AccelRead(bmi088::ACCEL_XOUT_L, buf, 6);
-        DecodeAccel(buf);
+    AccelRead(bmi088::ACCEL_XOUT_L, buf, 6);
+    DecodeAccel(buf);
 
-        GyroRead(bmi088::GYRO_XL, buf, 6);
-        DecodeGyro(buf);
+    GyroRead(bmi088::GYRO_XL, buf, 6);
+    DecodeGyro(buf);
 
-        uint8_t tbuf[2] = {};
-        AccelRead(bmi088::TEMP_M, tbuf, 2);
-        DecodeTemp(tbuf);
+    uint8_t tbuf[2] = {};
+    AccelRead(bmi088::TEMP_M, tbuf, 2);
+    DecodeTemp(tbuf);
 
-        out = data_;
-        return true;
-    }
-
-    // 触发模式: 检查 ISR 缓存
-    if (work_mode_ == Bmi088WorkMode::BLOCK_TRIGGER) {
-        bool updated = false;
-        if (update_flag_.acc) {
-            out.acc[0] = data_.acc[0];
-            out.acc[1] = data_.acc[1];
-            out.acc[2] = data_.acc[2];
-            out.temperature = data_.temperature;
-            update_flag_.acc = 0;
-            updated = true;
-        }
-        if (update_flag_.gyro) {
-            out.gyro[0] = data_.gyro[0];
-            out.gyro[1] = data_.gyro[1];
-            out.gyro[2] = data_.gyro[2];
-            update_flag_.gyro = 0;
-            updated = true;
-        }
-        return updated;
-    }
-
-    return false;
+    out = data_;
+    return true;
 }
 
 // ========================= 温控加热器 =========================

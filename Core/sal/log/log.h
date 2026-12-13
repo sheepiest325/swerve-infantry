@@ -1,21 +1,9 @@
 #ifndef _BSP_LOG_H
 #define _BSP_LOG_H
 
-/* 旧版 RTT 实现已移除, 见 git 历史 */
+// SEGGER RTT 日志后端 (实现见 log.cc; 不支持 %f, 浮点数先用 Float2Str 转换)
 
-// ==================== UART 实现 (DAPLink / 串口助手) ====================
-
-#include <cstdlib>
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-#include "usart.h"
-#ifdef __cplusplus
-}
-#endif
-
-void BSPLogInit(UART_HandleTypeDef* handle);
+void BSPLogInit();
 int PrintLog(const char *fmt, ...);
 void Float2Str(char *str, float va);
 

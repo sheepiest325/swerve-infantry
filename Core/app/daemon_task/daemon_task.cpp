@@ -7,7 +7,7 @@
 void DaemonTaskStart() {
     static TaskManager daemon_task({
         .name       = "daemon",
-        .stack_size = 128,
+        .stack_size = 512,
         .priority   = osPriorityNormal,
         .period_ms  = 10,
 

@@ -30,14 +30,6 @@
 #define IMU_GYRO_CS_PORT    CS1_GYRO_GPIO_Port
 #define IMU_GYRO_CS_PIN     CS1_GYRO_Pin
 
-// 加速度计 EXTI: PC4
-#define IMU_ACC_INT_PORT    INT_ACC_GPIO_Port
-#define IMU_ACC_INT_PIN     INT_ACC_Pin
-
-// 陀螺仪 EXTI: PC5
-#define IMU_GYRO_INT_PORT   INT_GYRO_GPIO_Port
-#define IMU_GYRO_INT_PIN    INT_GYRO_Pin
-
 // 加热器 PWM: TIM10 CH1, PF6
 #define IMU_HEAT_TIM        htim10
 #define IMU_HEAT_CHANNEL    TIM_CHANNEL_1
@@ -63,7 +55,9 @@ inline constexpr float IMU_PRE_G_NORM           = 9.8909f;  // m/s², 静止时�
 // ======================== 裁判系统 ========================
 
 #define REFEREE_UART_HANDLE      huart6  // 常规链路 (底盘板, 115200)
-#define VIDEO_LINK_UART_HANDLE   huart1  // 图传链路 (云台板, 921600)
+// 图传链路 (单板 / 云台板, 921600, huart1). 默认关: 解出的数据目前没有使用方
+// #define VIDEO_LINK_ENABLED
+#define VIDEO_LINK_UART_HANDLE   huart1
 
 // ======================== 视觉通信 ========================
 
@@ -394,14 +388,17 @@ inline constexpr uint16_t REFEREE_TIMEOUT_TICKS    = 30;  // 裁判常规链路;
 inline constexpr uint16_t VIDEO_LINK_TIMEOUT_TICKS = 30;  // 图传链路, 来源未记录
 inline constexpr uint16_t VISION_TIMEOUT_TICKS     = 50;  // 视觉上位机; 离线后不再接管云台, 来源未记录
 
-// ======================== 日志串口 ========================
-// 注意: LOG 与 VOFA 共用串口, 由用户保证分时使用
-#define LOG_UART_HANDLE     huart1
-
 // ======================== VOFA 调试绘图 ========================
-// 注意: VOFA 与视觉共用 huart1, 二选一
 // #define VOFA_ENABLED
 // #define VOFA_UART_HANDLE    huart1
+
+// huart1 冲突检查: 日志走 SEGGER RTT 不占串口; 图传、串口视觉、VOFA 若共用 huart1 只能开一个
+#if (defined(ONE_BOARD) || defined(GIMBAL_BOARD)) && \
+    ((defined(VIDEO_LINK_ENABLED) && defined(VISION_USE_UART)) || \
+     (defined(VIDEO_LINK_ENABLED) && defined(VOFA_ENABLED))    || \
+     (defined(VISION_USE_UART)    && defined(VOFA_ENABLED)))
+#error "huart1 conflict: VIDEO_LINK_ENABLED, VISION_USE_UART, and VOFA_ENABLED cannot be enabled together."
+#endif
 
 // ======================== IMU 安装方向 ========================
 // ins_task 在姿态解算前把 BMI088 的 gyro / acc 转到云台系 (x 右, y 前, z 上, 右手系):
@@ -434,7 +431,6 @@ static_assert(((IMU_AXIS_MAP[1] - IMU_AXIS_MAP[0] + 3) % 3 == 1 ? 1.0f : -1.0f) 
 // 取值依据: daemon_task 周期 10 ms; 喂狗会被推迟的来源有
 //   - 优先级更高的 ins_task (1 kHz)、vision_task、robot_task 的执行时间, 运行期没有忙等, 执行时间未实测
 //     (上板可读各 TaskManager 的 dbg_info.ex_time_mx);
-//   - 这些任务里的 LOG: 日志串口 921600 波特阻塞发送, 一条最长 256 字节约 2.8 ms;
 //   - 同优先级的 motor_task、comm_task 按 1 ms 时间片轮转.
-// 取 10 个 daemon 周期, 以上几项叠加到数倍周期也不会误复位. 上板实测执行时间后可以再收紧.
+// 日志走 SEGGER RTT 写内存环形缓冲, 不阻塞. 取 10 个 daemon 周期留足余量, 上板实测后可再收紧.
 inline constexpr uint32_t IWDG_MIN_TIMEOUT_MS = 100;

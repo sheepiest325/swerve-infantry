@@ -252,6 +252,6 @@ void DaemonTaskStart() {
 
 3. **回调限制**: `on_offline` 和 `on_recover` 在 TickAll 上下文调用，不要阻塞
 
-4. **最大实例数**: `MAX_INSTANCES = 32`，超过会忽略
+4. **最大实例数**: `MAX_INSTANCES = 32`，超过在构造处停住 (`DEBUG_DEADLOCK`)
 
 5. **TickAll 频率**: 推荐 100Hz，影响实际超时精度

@@ -6,8 +6,6 @@
 
 #include <cstdint>
 
-#define VISION_COMPILER_BARRIER() __asm volatile("" ::: "memory")
-
 namespace vision {
 
 enum class VisionTransport : uint8_t {
@@ -23,12 +21,12 @@ struct VisionConfig {
 };
 
 // ======================== VisionComm ========================
-/// 视觉通信模块: USB/UART 传输 + 协议编解码 + SeqLock
+/// 视觉通信模块: USB/UART 传输 + 协议编解码
 ///
 /// App 层只负责传入硬件配置、发布回调和离线策略。
 ///
 /// 接收路径 (ISR 上下文):
-///   传输 Rx ISR → OnReceive() → CRC 校验 → SeqLock 写 → on_publish_ 回调
+///   传输 Rx ISR → OnReceive() → CRC 校验 → on_publish_ 回调
 ///
 /// 发送路径 (Task 上下文):
 ///   VisionTxData → EncodeTxFrame → SendRaw()
@@ -48,16 +46,6 @@ public:
     /// 重启接收 (UART 有效, USB VCP 为 no-op)
     void RestartRx();
 
-    /// SeqLock 读取最新接收数据, 返回 true 表示读到一致快照
-    bool Recv(VisionRxData& out) const {
-        uint32_t s1 = seq_;
-        VISION_COMPILER_BARRIER();
-        if (s1 & 1u) return false;
-        out = rx_data_;
-        VISION_COMPILER_BARRIER();
-        return s1 == seq_;
-    }
-
 private:
     static constexpr uint8_t TX_BUFFER_COUNT = 4;
     static constexpr uint16_t TX_BUFFER_SIZE = 32;
@@ -70,13 +58,8 @@ private:
     sal::UartInstance* uart_ = nullptr;
     PublishCallback on_publish_ = nullptr;
 
-    VisionRxData rx_data_{};
-    volatile uint32_t seq_ = 0;
-
     uint8_t tx_buf_[TX_BUFFER_COUNT][TX_BUFFER_SIZE] = {};
     uint8_t tx_idx_ = 0;
 };
-
-#undef VISION_COMPILER_BARRIER
 
 } // namespace vision

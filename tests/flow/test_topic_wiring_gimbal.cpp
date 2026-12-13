@@ -175,6 +175,7 @@ TEST(TopicWiringGimbal, SmallYawOfflineStaysZeroTorque) {
     GimbalFeedData feed{};
     ASSERT_TRUE(feed_reader->Read(feed));
     EXPECT_FALSE(feed.yaw_online);
+    EXPECT_FALSE(feed.pitch_online);
 }
 
 TEST(TopicWiringGimbal, SmallYawAndPitchDriveTowardImuTarget) {
@@ -192,6 +193,7 @@ TEST(TopicWiringGimbal, SmallYawAndPitchDriveTowardImuTarget) {
     GimbalFeedData feed{};
     ASSERT_TRUE(feed_reader->Read(feed));
     EXPECT_TRUE(feed.yaw_online);
+    EXPECT_TRUE(feed.pitch_online);
 
     test::ResetFakeRecords();
     StepOnline(1);

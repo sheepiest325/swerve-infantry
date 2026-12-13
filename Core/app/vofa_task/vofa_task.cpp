@@ -18,7 +18,7 @@ void VofaTaskStart() {
 
     static TaskManager vofa_task({
         .name       = "vofa",
-        .stack_size = 128,
+        .stack_size = 512,
         .priority   = osPriorityBelowNormal,
         .period_ms  = 10,
 

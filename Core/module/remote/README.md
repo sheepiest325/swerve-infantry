@@ -32,14 +32,11 @@ struct SomeProtocol {
 
 ```cpp
 Remote(const RemoteConfig& cfg, PublishCallback on_publish = nullptr);
-bool ReadSnapshot(Data& out, uint32_t* seq_out = nullptr) const;
-uint32_t SnapshotSeq() const;
 void RestartRx();
 ```
 
 - `PublishCallback` 是裸函数指针 `void(*)(const Data&)`，ISR 零开销
-- `on_publish_` 在 SeqLock 写完成后调用，是 Topic 的唯一写者路径
-- `ReadSnapshot()` 使用轻量 SeqLock 读一致快照，若被 ISR 写打断则返回 `false`
+- `on_publish_` 在每帧解码后调用，是 Topic 的唯一写者路径；读数据走 Topic，模块本身不留快照
 - `RestartRx()` 重启 UART DMA 接收（供 Daemon 离线回调使用）
 
 ## DT7/DR16

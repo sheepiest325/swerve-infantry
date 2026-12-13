@@ -37,7 +37,7 @@ void CommTaskStart() {
 
     static TaskManager comm_task({
         .name       = "comm",
-        .stack_size = 256,
+        .stack_size = 1024,
         .priority   = osPriorityNormal,
         .period_ms  = 10,   // 100Hz 通信频率
 

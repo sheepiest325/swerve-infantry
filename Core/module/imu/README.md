@@ -25,12 +25,9 @@ App 层 ins_task 编排两者, 发布到 ins_topic
 
 ## Bmi088
 
-### 工作模式
+### 读取方式
 
-| 模式 | 说明 |
-|---|---|
-| `BLOCK_PERIODIC` | 任务轮询调用 `Acquire()`, 阻塞等待 SPI 完成 |
-| `BLOCK_TRIGGER` | EXTI 中断触发读取 (更精确的时间戳) |
+任务轮询调用 `Acquire()`, 阻塞等待 SPI 完成。传感器的数据就绪中断不映射到引脚。
 
 ### 校准模式
 

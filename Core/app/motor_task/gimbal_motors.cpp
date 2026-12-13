@@ -93,16 +93,18 @@ void GimbalMotors::Init() {
     // 一级 Pitch DM4310 — 位置速度模式
     {
         pitch1_ = new DmDriver(DmDriverConfig{
-            .can_handle = &PITCH_CAN_HANDLE,
-            .can_id     = PITCH1_DM_CAN_ID,
-            .rx_id      = PITCH1_DM_MST_ID,
-            .mode       = DmControlMode::POSITION_VELOCITY,
-            .p_max      = PITCH1_DM_P_MAX,
-            .v_max      = PITCH1_DM_V_MAX,
-            .t_max      = PITCH1_DM_T_MAX,
+            .can_handle     = &PITCH_CAN_HANDLE,
+            .can_id         = PITCH1_DM_CAN_ID,
+            .rx_id          = PITCH1_DM_MST_ID,
+            .mode           = DmControlMode::POSITION_VELOCITY,
+            .enable_on_init = PITCH1_CALIBRATED,
+            .p_max          = PITCH1_DM_P_MAX,
+            .v_max          = PITCH1_DM_V_MAX,
+            .t_max          = PITCH1_DM_T_MAX,
         });
 
-        // 构造函数已发使能; 未标定时立即失能, want_enable_ 置 false 后 MaintainAll 不再重使能
+        // 未标定时不使能, 并发一次失能: 单片机复位 (看门狗等) 而电机没断电时,
+        // 通讯丢失保护触发前电机还在上次的使能状态
         if (!PITCH1_CALIBRATED)
             pitch1_->SendModeCmd(DmModeCmd::RESET_MODE);
     }
@@ -157,5 +159,6 @@ void GimbalMotors::Tick(float dt) {
     feed.small_yaw_rel = math::NormalizeDeg(
         SMALL_YAW_ENCODER_DIR * (small_yaw_->Measure().total_angle - SMALL_YAW_ZERO_DEG));
     feed.yaw_online    = small_yaw_->IsActive();  // 在线且闭环中; 卸力时大 Yaw 与底盘不得跟随
+    feed.pitch_online  = pitch_->IsActive();
     gimbal_feed_topic.Publish(feed);
 }

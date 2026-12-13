@@ -38,22 +38,6 @@ static_assert(sizeof(TYPE_INFO) / sizeof(TYPE_INFO[0]) == static_cast<uint8_t>(D
 
 } // namespace
 
-#ifdef CAN2
-extern CAN_HandleTypeDef hcan1;
-#endif
-
-namespace {
-
-bool IsCan2([[maybe_unused]] CAN_HandleTypeDef* handle) {
-#ifdef CAN2
-    return handle != &hcan1;
-#else
-    return false;
-#endif
-}
-
-} // namespace
-
 // ---- 构造函数 ----
 DjiDriver::DjiDriver(const DjiDriverConfig& cfg)
     : motor_type_(cfg.motor_type)
@@ -70,7 +54,7 @@ DjiDriver::DjiDriver(const DjiDriverConfig& cfg)
     max_physical_    = info.max_physical;
 
     // 分组计算
-    uint8_t can_idx = IsCan2(cfg.can_handle) ? 1 : 0;
+    const uint8_t can_idx = sal::CanInstance::BusIndex(cfg.can_handle);
     if (id <= info.id_split) {
         group_idx_  = info.group_lo[can_idx];
         msg_offset_ = (id - info.min_id) * 2;
@@ -79,30 +63,13 @@ DjiDriver::DjiDriver(const DjiDriverConfig& cfg)
         msg_offset_ = (id - info.id_split - 1) * 2;
     }
 
-    // RX ID 计算 + 同总线重复检测
-    uint32_t rx_id = info.rx_id_base + id;
-
-    static uint32_t registered_rx[2][MAX_MOTORS] = {};
-    static uint8_t registered_cnt[2] = {};
-    for (uint8_t i = 0; i < registered_cnt[can_idx]; ++i) {
-        if (registered_rx[can_idx][i] == rx_id)
-            DEBUG_DEADLOCK("[DjiDriver] duplicate rx_id on same CAN bus");
-    }
-    if (registered_cnt[can_idx] < MAX_MOTORS)
-        registered_rx[can_idx][registered_cnt[can_idx]++] = rx_id;
-
-    // 创建 SAL CAN 实例（生命周期由 SAL 静态 vector 管理）
+    // 创建 SAL CAN 实例（生命周期由 SAL 静态 vector 管理）, 同总线反馈 ID 重复时 SAL 在构造时停住
     // tx_id 设为本组的 StdId，用于 FlushAll 时复用此实例发送
     sal::CanInstance::CanConfig can_cfg{};
     can_cfg.handle = cfg.can_handle;
     can_cfg.tx_id = GROUP_STD_IDS[group_idx_];
-    can_cfg.rx_id = rx_id;
-    can_cfg.rx_cbk = [this](uint8_t /*len*/) {
-        // can_ 在 new 返回后才赋值, 而回调在 CanInstance 构造期间即已注册:
-        // 总线上已有反馈帧时 ISR 可能在窗口期命中 nullptr
-        if (can_ != nullptr)
-            DecodeFeedback(can_->RxData());
-    };
+    can_cfg.rx_id = info.rx_id_base + id;
+    can_cfg.rx_cbk = [this](const uint8_t* data, uint8_t /*len*/) { DecodeFeedback(data); };
 
     can_ = new sal::CanInstance(can_cfg);
 

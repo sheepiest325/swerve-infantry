@@ -3,17 +3,11 @@
 #include "bmi088_reg.hpp"
 #include "pid_controller.hpp"
 #include "sal_spi.h"
-#include "sal_gpio.h"
 #include "sal_pwm.h"
 
 #include <cstdint>
 
-// ========================= 工作模式 =========================
-
-enum class Bmi088WorkMode : uint8_t {
-    BLOCK_PERIODIC,   // 阻塞轮询
-    BLOCK_TRIGGER,    // EXTI 触发 (ISR 内阻塞 SPI 读)
-};
+// ========================= 校准模式 =========================
 
 enum class Bmi088CaliMode : uint8_t {
     ONLINE,           // 上电在线校准 (~6s)
@@ -38,7 +32,6 @@ struct Bmi088PreCali {
 // ========================= 配置 =========================
 
 struct Bmi088Config {
-    Bmi088WorkMode work_mode  = Bmi088WorkMode::BLOCK_PERIODIC;
     Bmi088CaliMode cali_mode  = Bmi088CaliMode::ONLINE;
 
     // 共享 SPI 总线
@@ -51,12 +44,6 @@ struct Bmi088Config {
     // Gyro CS
     GPIO_TypeDef *gyro_cs_port = nullptr;
     uint16_t      gyro_cs_pin  = 0;
-
-    // EXTI (仅 BLOCK_TRIGGER 模式)
-    GPIO_TypeDef *acc_int_port  = nullptr;
-    uint16_t      acc_int_pin   = 0;
-    GPIO_TypeDef *gyro_int_port = nullptr;
-    uint16_t      gyro_int_pin  = 0;
 
     // 加热器
     PidConfig heat_pid_config         = {};
@@ -74,7 +61,7 @@ class Bmi088 {
 public:
     explicit Bmi088(const Bmi088Config& cfg);
 
-    /// 读取传感器数据, 返回 true 表示有新数据
+    /// 阻塞读取一次传感器数据; 初始化失败时返回 false, out 不变
     bool Acquire(Bmi088Data& out);
 
     /// 温控加热器, dt 为调用间隔 (秒)
@@ -107,7 +94,8 @@ private:
          static_cast<uint8_t>(bmi088::Bmi088Error::ACC_RANGE_ERROR)},
         {bmi088::INT1_IO_CTRL,  static_cast<uint8_t>(bmi088::ACC_INT1_IO_ENABLE | bmi088::ACC_INT1_GPIO_PP | bmi088::ACC_INT1_GPIO_LOW),
          static_cast<uint8_t>(bmi088::Bmi088Error::INT1_IO_CTRL_ERROR)},
-        {bmi088::INT_MAP_DATA,  bmi088::ACC_INT1_DRDY_INT,
+        // 数据就绪中断不映射到引脚: 驱动只轮询, 映射了会让 EXTI 中断空跑 (加速度计 800 Hz、陀螺仪 1000 Hz)
+        {bmi088::INT_MAP_DATA,  bmi088::ACC_INT_MAP_NONE,
          static_cast<uint8_t>(bmi088::Bmi088Error::INT_MAP_DATA_ERROR)},
     };
 
@@ -118,11 +106,11 @@ private:
          static_cast<uint8_t>(bmi088::Bmi088Error::GYRO_BANDWIDTH_ERROR)},
         {bmi088::GYRO_LPM1,          bmi088::GYRO_NORMAL_MODE,
          static_cast<uint8_t>(bmi088::Bmi088Error::GYRO_LPM1_ERROR)},
-        {bmi088::GYRO_CTRL,          bmi088::DRDY_ON,
+        {bmi088::GYRO_CTRL,          bmi088::DRDY_OFF,
          static_cast<uint8_t>(bmi088::Bmi088Error::GYRO_CTRL_ERROR)},
         {bmi088::GYRO_INT3_INT4_IO_CONF, static_cast<uint8_t>(bmi088::GYRO_INT3_GPIO_PP | bmi088::GYRO_INT3_GPIO_LOW),
          static_cast<uint8_t>(bmi088::Bmi088Error::GYRO_INT3_INT4_IO_CONF_ERROR)},
-        {bmi088::GYRO_INT3_INT4_IO_MAP, bmi088::GYRO_DRDY_IO_INT3,
+        {bmi088::GYRO_INT3_INT4_IO_MAP, bmi088::GYRO_INT_MAP_NONE,
          static_cast<uint8_t>(bmi088::Bmi088Error::GYRO_INT3_INT4_IO_MAP_ERROR)},
     };
 
@@ -141,15 +129,9 @@ private:
     void DecodeGyro(const uint8_t* buf);
     void DecodeTemp(const uint8_t* buf);
 
-    // ---- EXTI 回调 ----
-    void OnAccelDataReady();
-    void OnGyroDataReady();
-
     // ---- SAL 实例 ----
     sal::SpiInstance*  spi_acc_  = nullptr;
     sal::SpiInstance*  spi_gyro_ = nullptr;
-    sal::GpioInstance* acc_int_  = nullptr;
-    sal::GpioInstance* gyro_int_ = nullptr;
     sal::PwmInstance*  heat_pwm_ = nullptr;
 
     // ---- 温控 ----
@@ -163,16 +145,9 @@ private:
     float acc_coef_        = 0;
     float gyro_sen_        = 0;
 
-    // ---- 工作模式 ----
-    Bmi088WorkMode work_mode_;
+    // ---- 校准模式 ----
     Bmi088CaliMode cali_mode_;
     Bmi088PreCali  pre_cali_;
-
-    // ---- 触发模式标志 ----
-    struct {
-        uint8_t acc  : 1;
-        uint8_t gyro : 1;
-    } update_flag_ = {};
 
     bool ready_ = false;
 };

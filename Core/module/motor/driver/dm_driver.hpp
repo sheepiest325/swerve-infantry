@@ -66,6 +66,7 @@ struct DmDriverConfig {
     uint32_t can_id = 0;       // 达妙上位机设的 CAN_ID; 发送帧 ID 由驱动按 mode 推出, 见 DmFrameId
     uint32_t rx_id = 0;        // 反馈帧 ID = 达妙上位机设的 Master ID (MST_ID)
     DmControlMode mode = DmControlMode::MIT;  // 必须与达妙上位机里选的控制模式一致
+    bool enable_on_init = true; // 构造时是否发使能帧; false 时直到 SendModeCmd(MOTOR_MODE) 才使能, MaintainAll 也不会自动使能
     bool zero_on_init = false; // 构造时是否发送零位命令(写 Flash, 仅需绝对零位的场景开启)
 
     // MIT 映射范围 (对称 ±max), 必须与达妙上位机中该电机的 PMAX/VMAX/TMAX 一致,

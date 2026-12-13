@@ -57,7 +57,6 @@ struct DjiDriverConfig {
 ///   Group 9: CAN2, 0x2FE, GM6020 电流 ID 5-7
 class DjiDriver {
 public:
-    static constexpr uint8_t MAX_MOTORS   = 12;
     static constexpr uint8_t GROUP_COUNT  = 10;
     static constexpr uint16_t OFFLINE_THRESHOLD = 100;  // 100 次 Tick 未收到反馈视为离线
 

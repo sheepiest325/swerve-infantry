@@ -15,12 +15,7 @@ LkDriver::LkDriver(const LkDriverConfig& cfg) {
     uint8_t id = cfg.motor_id;  // 1-based
     msg_offset_ = (id - 1) * 2;
 
-#ifdef CAN2
-    extern CAN_HandleTypeDef hcan1;
-    group_idx_ = (cfg.can_handle != &hcan1) ? 1 : 0;
-#else
-    group_idx_ = 0;
-#endif
+    group_idx_ = sal::CanInstance::BusIndex(cfg.can_handle);
 
     // 反馈 rx_id = 0x140 + motor_id
     uint32_t rx_id = 0x140 + id;
@@ -30,11 +25,7 @@ LkDriver::LkDriver(const LkDriverConfig& cfg) {
     can_cfg.handle = cfg.can_handle;
     can_cfg.tx_id = 0x280;
     can_cfg.rx_id = rx_id;
-    can_cfg.rx_cbk = [this](uint8_t /*len*/) {
-        // can_ 在 new 返回后才赋值, 回调在构造期间即已注册, 防窗口期空指针
-        if (can_ != nullptr)
-            DecodeFeedback(can_->RxData());
-    };
+    can_cfg.rx_cbk = [this](const uint8_t* data, uint8_t /*len*/) { DecodeFeedback(data); };
 
     can_ = new sal::CanInstance(can_cfg);
 
@@ -112,5 +103,5 @@ void LkDriver::DecodeFeedback(const uint8_t* data) {
     else if (delta < -32768)
         m.total_round++;
 
-    m.total_angle = m.total_round * 360.0f + m.angle_single_round;
+    m.total_angle = static_cast<float>(m.total_round) * 360.0f + m.angle_single_round;
 }

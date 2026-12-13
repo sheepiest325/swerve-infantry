@@ -1,15 +1,15 @@
-#include <cstring>
 #include "sal_can.h"
-#include "sal_dwt.h"
+#include "FreeRTOS.h"
+#include "task.h"
 
 #include "xTools.hpp"
 namespace sal
 {
-    // static uint8_t can_dev_idx = 0; // 已经注册的CAN设备数量
-
     // 为静态成员变量分配内存
-    std::vector<CanInstance::CanPtr> CanInstance::instance_[CAN_DEV_NUM];
-    CanInstance::FifoPtr CanInstance::fifo_ptr_[CAN_DEV_NUM];
+    CanInstance *CanInstance::instance_[CAN_DEV_NUM][MAX_INSTANCES_PER_BUS] = {};
+    uint8_t CanInstance::instance_cnt_[CAN_DEV_NUM] = {};
+    CanInstance::TxQueue CanInstance::tx_queue_[CAN_DEV_NUM]{};
+    uint32_t CanInstance::tx_drop_cnt_[CAN_DEV_NUM] = {};
     uint8_t CanInstance::can1_filter_idx_ = 0;
     uint8_t CanInstance::can2_filter_idx_ = 14;
 
@@ -20,66 +20,87 @@ namespace sal
             DEBUG_DEADLOCK("[sal::CanInstance] handle is nullptr");
         if (config.tx_id > 0x7FF || config.rx_id > 0x7FF || config.tx_id == config.rx_id || !config.tx_id || !config.rx_id)
             DEBUG_DEADLOCK("[sal::CanInstance] invalid id");
-        if (config.fifo_timeout_us == 0 || config.fifo_timeout_us > 250)
-            LOGWARNING("[sal::CanInstance] timeout: %d, tx may fail or RTibility can be affected", config.fifo_timeout_us);
         if (config.rx_cbk == nullptr)
             LOGINFO("[sal::CanInstance] rx_cbk is nullptr, ru sure bout this?");
 
         handle_ = config.handle;
-        tx_id_ = config.tx_id; // @todo 好像存着没什么用?
+        tx_id_ = config.tx_id;
         rx_id_ = config.rx_id;
-        tx_cbk_ = config.tx_cbk;
         rx_cbk_ = config.rx_cbk;
-        fifo_timeout_us_ = config.fifo_timeout_us;
-        tx_header_.StdId = tx_id_;
-        tx_header_.IDE = CAN_ID_STD;
-        tx_header_.RTR = CAN_RTR_DATA;
-        tx_header_.DLC = MX_CAN_MSG_LEN;
+
+        const uint8_t bus = BusIndex(handle_);
+        for (uint8_t i = 0; i < instance_cnt_[bus]; ++i)
+        {
+            if (instance_[bus][i]->rx_id_ == rx_id_)
+                DEBUG_DEADLOCK("[sal::CanInstance] duplicate rx_id on same CAN bus");
+        }
 
         if (can1_filter_idx_ == 0 && can2_filter_idx_ == 14)
-        {
             CanServiceInit(); // 注册第一个实例前初始化CAN服务
-            // 初始化tx fifo
-            for (uint8_t i = 0; i < CAN_DEV_NUM; i++)
-                fifo_ptr_[i] = std::make_shared<LoopQueue<CanMsg>>(CAN_TX_FIFO_SIZE);
-        }
-        CanAddFilter();
+        CanAddFilter();       // 过滤器用完时在这里停住, 所以下面的实例表不会写越界
 
-        uint8_t can_dev = handle_->Instance == CAN1 ? 0 : 1; // 用于区分CAN1和CAN2
-        // 加入列表,绑定fifo
-        instance_[can_dev].push_back(this);
-        fifo_bind_ = fifo_ptr_[can_dev];
+        // 接收中断此时可能已打开、正在遍历实例表: 先写表项再加计数
+        const UBaseType_t mask = taskENTER_CRITICAL_FROM_ISR();
+        instance_[bus][instance_cnt_[bus]] = this;
+        ++instance_cnt_[bus];
+        taskEXIT_CRITICAL_FROM_ISR(mask);
     }
 
-    // 判断是否使用FIFO,若不使用则将bit置1并循环等待空闲并完成发送
-    // 等待FIFO空闲,将msg放入FIFO,
-    // FIFO等待超时则返回false,递增busy_cnt
-    bool CanInstance::CanTransmit(const CanMsg &msg, uint16_t block_timeout_us)
+    bool CanInstance::CanTransmit(const CanMsg &msg)
     {
-        // fifo为空,放入后直接启动发送
-        if (fifo_bind_->empty())
+        // 帧长是调用方代码里的常量, 超过 8 是代码错误
+        if (msg.len > MX_CAN_MSG_LEN)
+            DEBUG_DEADLOCK("[sal::CanInstance] tx frame len > 8");
+
+        CanMsg frame = msg;
+        if (frame.std_id == 0)
+            frame.std_id = tx_id_;
+
+        const uint8_t bus = BusIndex(handle_);
+        const UBaseType_t mask = taskENTER_CRITICAL_FROM_ISR();
+        // 先把积压帧尽量装进空闲邮箱: 保证先来先发, 也能在邮箱刚空出时腾出队列位置避免误丢帧
+        FillMailboxes(handle_);
+        bool sent_or_queued = false;
+        if (tx_queue_[bus].Empty() && TryLoadMailbox(handle_, frame))
         {
-            fifo_bind_->push(msg);
-            fifo_bind_->back().instance = this;
-            TxQueueFront(fifo_bind_);
-            return true;
+            sent_or_queued = true;
         }
-        // fifo不为空,在超时时间内等待并入队
-        float tstart = DwtInstance::DwtGetTimeline_ms();
-        float timeout_ms = static_cast<float>(block_timeout_us) * 0.001f;
-        while (DwtInstance::DwtGetTimeline_ms() - tstart < timeout_ms)
+        else
         {
-            if (fifo_bind_->size() < fifo_bind_->max_size()) {
-                fifo_bind_->push(msg);
-                fifo_bind_->back().instance = this;
-                return true;
-            }
+            sent_or_queued = tx_queue_[bus].Push(frame);
+            if (!sent_or_queued)
+                ++tx_drop_cnt_[bus];
         }
-        return false;
+        taskEXIT_CRITICAL_FROM_ISR(mask);
+        return sent_or_queued;
+    }
+
+    uint8_t CanInstance::BusIndex([[maybe_unused]] const CAN_HandleTypeDef *handle)
+    {
+#ifdef CAN2
+        return handle->Instance == CAN1 ? 0 : 1;
+#else
+        return 0;
+#endif
     }
 
     void CanInstance::CanServiceInit()
     {
+        // 发送队列和实例表靠屏蔽到 configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY 来和 CAN 中断互斥:
+        // 发送完成中断读写发送队列, 接收中断遍历实例表, 接收回调里也可能调用 CanTransmit.
+        // 这些中断的优先级数值都不能比它小, 否则屏蔽不住 (Src/can.c 里都是 5)
+        constexpr IRQn_Type CAN_IRQS[] = {
+            CAN1_TX_IRQn, CAN1_RX0_IRQn, CAN1_RX1_IRQn,
+#ifdef CAN2
+            CAN2_TX_IRQn, CAN2_RX0_IRQn, CAN2_RX1_IRQn,
+#endif
+        };
+        for (const IRQn_Type irq : CAN_IRQS)
+        {
+            if (NVIC_GetPriority(irq) < configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY)
+                DEBUG_DEADLOCK("[sal::CanInstance] CAN IRQ priority above FreeRTOS max syscall priority");
+        }
+
 #ifndef CAN2
         HAL_CAN_Start(&hcan);
         HAL_CAN_ActivateNotification(&hcan, CAN_IT_TX_MAILBOX_EMPTY);
@@ -118,7 +139,7 @@ namespace sal
 
         // 有can2的时候,can1和can2的过滤器分开配置; 单CAN芯片全部bank归CAN1
 #ifdef CAN2
-        filter_cfg.FilterBank = handle_->Instance == CAN1 ? (can1_filter_idx_++) : (can2_filter_idx_++);
+        filter_cfg.FilterBank = BusIndex(handle_) == 0 ? (can1_filter_idx_++) : (can2_filter_idx_++);
 #else
         filter_cfg.FilterBank = can1_filter_idx_++;
 #endif
@@ -132,35 +153,36 @@ namespace sal
         HAL_CAN_ConfigFilter(handle_, &filter_cfg);
     }
 
-    /**
-     * @brief 获取发送缓冲队列中的一帧数据
-     *
-     * @param fifo 发送缓冲队列
-     */
-    void CanInstance::TxQueueFront(FifoPtr &fifo)
+    bool CanInstance::TryLoadMailbox(CAN_HandleTypeDef *hcan, CanMsg &frame)
     {
-        if (fifo->size())
+        if (HAL_CAN_GetTxMailboxesFreeLevel(hcan) == 0)
+            return false;
+        CAN_TxHeaderTypeDef header{};
+        header.StdId = frame.std_id;
+        header.IDE = CAN_ID_STD;
+        header.RTR = CAN_RTR_DATA;
+        header.DLC = frame.len;
+        uint32_t mailbox = 0;
+        return HAL_CAN_AddTxMessage(hcan, &header, frame.data, &mailbox) == HAL_OK;
+    }
+
+    void CanInstance::FillMailboxes(CAN_HandleTypeDef *hcan)
+    {
+        TxQueue &queue = tx_queue_[BusIndex(hcan)];
+        while (!queue.Empty())
         {
-            CanMsg &msg = fifo->front();
-            auto *ins = msg.instance;
-            // 每帧按需设置 DLC / StdId (默认值复现原行为: DLC=8, StdId=实例 tx_id)
-            ins->tx_header_.DLC = msg.len;
-            ins->tx_header_.StdId = msg.std_id ? msg.std_id : ins->tx_id_;
-            HAL_CAN_AddTxMessage(ins->handle_, &ins->tx_header_, msg.data, &ins->tx_mailbox_);
+            // 有空邮箱时 HAL 只在外设没启动时拒绝; 帧留在队首, 下一次发送或发送完成中断时再装
+            if (!TryLoadMailbox(hcan, queue.Front()))
+                return;
+            queue.Pop();
         }
     }
 
     void CanInstance::CanTxFinishCallback(CAN_HandleTypeDef *hcan)
     {
-        uint8_t can_dev = hcan->Instance == CAN1 ? 0 : 1; // 用于区分CAN1和CAN2
-
-        // 从发送缓冲队列中删除已经发送完成的消息
-        CanInstance *ins = fifo_ptr_[can_dev]->pop().instance;
-        if (ins->tx_cbk_)
-            ins->tx_cbk_();
-
-        TxQueueFront(fifo_ptr_[can_dev]);
-        // @todo 可以做条件编译小优化,如果只有CAN1直接调用
+        const UBaseType_t mask = taskENTER_CRITICAL_FROM_ISR();
+        FillMailboxes(hcan);
+        taskEXIT_CRITICAL_FROM_ISR(mask);
     }
 
     /**
@@ -181,14 +203,14 @@ namespace sal
         // 不钳制会导致memcpy越界读写
         uint8_t len = rx_header_tmp.DLC > 8 ? 8 : rx_header_tmp.DLC;
 
-        uint8_t can_dev = hcan->Instance == CAN1 ? 0 : 1; // 用于区分CAN1和CAN2
-        for (auto &instance : instance_[can_dev])
+        const uint8_t bus = BusIndex(hcan);
+        for (uint8_t i = 0; i < instance_cnt_[bus]; ++i)
         {
+            const CanInstance *instance = instance_[bus][i];
             if (instance->rx_id_ == rx_header_tmp.StdId)
             {
-                memcpy(instance->rx_data_, rx_tmp, len);
                 if (instance->rx_cbk_)
-                    instance->rx_cbk_(len);
+                    instance->rx_cbk_(rx_tmp, len);
                 return;
             }
         }

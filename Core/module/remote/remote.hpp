@@ -6,9 +6,6 @@
 
 namespace remote {
 
-// Cortex-M4 单核无乱序执行, 仅需阻止编译器重排
-#define REMOTE_COMPILER_BARRIER() __asm volatile("" ::: "memory")
-
 // ======================== 配置 ========================
 
 struct RemoteConfig {
@@ -38,7 +35,7 @@ constexpr bool CheckProtocolInterface() {
 /// 遥控器模板类, Protocol 为编译期策略 (零虚函数)
 ///
 /// UART ISR 驱动的数据源:
-///   ISR → Decode → seqlock 写快照 → on_publish_ 回调
+///   ISR → Decode → on_publish_ 回调
 ///
 /// Topic 单写者约束: on_publish_ 是唯一的发布路径 (ISR 上下文)
 /// 离线安全: 由 Daemon + 消费者侧 IsOnline() 判断, 模块不写零帧
@@ -67,22 +64,6 @@ public:
     Remote(const Remote&) = delete;
     Remote& operator=(const Remote&) = delete;
 
-    /// 读取一致快照（无锁，可能因并发写返回 false）
-    bool ReadSnapshot(Data& out, uint32_t* seq_out = nullptr) const {
-        uint32_t s1 = seq_;
-        REMOTE_COMPILER_BARRIER();
-        if (s1 & 1u) return false;  // ISR 正在写
-        out = data_;
-        REMOTE_COMPILER_BARRIER();
-        uint32_t s2 = seq_;
-        if (s1 != s2) return false; // 读取被打断
-        if (seq_out) *seq_out = s1;
-        return true;
-    }
-
-    /// 最近一次成功写入的序号（偶数）
-    uint32_t SnapshotSeq() const { return seq_; }
-
     /// 重启 UART DMA 接收
     void RestartRx() {
         if (uart_) uart_->UartRestartRecv();
@@ -96,22 +77,12 @@ private:
         Protocol::Decode(buf, curr, last_data_);
         last_data_ = curr;
 
-        ++seq_;                 // odd: writing
-        REMOTE_COMPILER_BARRIER();
-        data_ = curr;
-        REMOTE_COMPILER_BARRIER();
-        ++seq_;                 // even: write done
-
         if (on_publish_) on_publish_(curr);
     }
 
     sal::UartInstance* uart_ = nullptr;
     PublishCallback on_publish_ = nullptr;
-    Data data_{};
     Data last_data_{};
-    volatile uint32_t seq_ = 0;
 };
-
-#undef REMOTE_COMPILER_BARRIER
 
 } // namespace remote
