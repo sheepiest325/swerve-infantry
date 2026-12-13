@@ -3,6 +3,7 @@
 #include "TaskManager.hpp"
 #include "can.h"
 #include "comm_task.hpp"
+#include "daemon_task.hpp"
 #include "robot_def.hpp"
 #include "robot_topics.hpp"
 #include "fake_sal_test_api.hpp"
@@ -26,7 +27,8 @@ constexpr int kFromChassisFrames = (sizeof(Chassis2GimbalData) + 7) / 8;
 
 TopicReader<Chassis2GimbalData>* board_out = nullptr;
 
-void StepComm() { test::StepTask("comm"); }
+void StepComm()   { test::StepTask("comm"); }
+void StepDaemon() { test::StepTask("daemon"); }
 
 // fake CAN 发送记录里每个切片 ID 取最近一帧, 拼回 Gimbal2ChassisData
 Gimbal2ChassisData LastSentToChassis() {
@@ -69,6 +71,7 @@ Chassis2GimbalData RefereeSample() {
     d.bullet_speed          = 15.5f;
     d.sentry_info           = 0xDEADBEEF;
     d.sentry_info_2         = 7;
+    d.referee_online        = 1;
     return d;
 }
 
@@ -76,10 +79,14 @@ TEST(GimbalComm, StartRegisters) {
     board_out = board_comm_topic.Subscribe();
     ASSERT_NE(board_out, nullptr);
     CommTaskStart();
-    bool found = false;
-    for (auto& t : test::TaskRegistry()) found |= (t.name == "comm");
-    ASSERT_TRUE(found);
-    test::RunTaskInit("comm");
+    DaemonTaskStart();
+    for (const char* name : {"comm", "daemon"}) {
+        bool found = false;
+        for (auto& t : test::TaskRegistry()) found |= (t.name == name);
+        ASSERT_TRUE(found) << name;
+        test::RunTaskInit(name);
+    }
+    EXPECT_FALSE(CommIsOnline());
 }
 
 TEST(GimbalComm, ChassisCmdSentToChassisBoard) {
@@ -131,6 +138,11 @@ TEST(GimbalComm, ChassisFramesPublishBoardComm) {
     ASSERT_TRUE(board_out->Read(got));
     // 整组字节原样到达. 结构体是 pack(1), EXPECT_EQ 按引用接收参数, 逐字段比较会绑定未对齐地址 (UBSan 报错)
     EXPECT_EQ(std::memcmp(&got, &d, sizeof(d)), 0);
+
+    // 双板通信在线要等 daemon 跑一拍
+    EXPECT_FALSE(CommIsOnline());
+    StepDaemon();
+    EXPECT_TRUE(CommIsOnline());
 }
 
 TEST(GimbalComm, IncompleteFrameSetKeepsPreviousSnapshot) {

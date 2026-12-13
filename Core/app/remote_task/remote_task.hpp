@@ -18,8 +18,5 @@ void RemoteInit();
 }
 #endif
 
-/// 遥控器在线判断 (供 cmd_task 等消费者使用)
+/// 遥控器在线判断 (供 robot_task 使用)
 bool RemoteIsOnline();
-
-/// 获取遥控器实例（必要时用于调试）
-Dt7Remote* GetRemote();

@@ -2,6 +2,7 @@
 #include "robot_def.hpp"
 #include "robot_topics.hpp"
 #include "math.hpp"
+#include "xTools.hpp"
 
 #include <cmath>
 
@@ -21,6 +22,7 @@ float Pitch1Target(Pitch1Pos pos) {
 void GimbalMotors::Init() {
     cmd_reader_ = gimbal_cmd_topic.Subscribe();
     ins_reader_ = ins_topic.Subscribe();
+    if (!cmd_reader_ || !ins_reader_) DEBUG_DEADLOCK("[GimbalMotors] topic subscribers full");
 
     // 小 Yaw DM4310 — MIT 纯力矩, 反馈 IMU 多圈 yaw + gyro z
     {

@@ -1,9 +1,11 @@
 #include "shoot_motors.hpp"
 #include "robot_def.hpp"
+#include "xTools.hpp"
 
 void ShootMotors::Init() {
     // 订阅命令 Topic
     cmd_reader_ = shoot_cmd_topic.Subscribe();
+    if (!cmd_reader_) DEBUG_DEADLOCK("[ShootMotors] shoot_cmd_topic subscribers full");
 
     // 摩擦轮 M3508 — 速度环
     CascadePidConfig friction_cfg{};

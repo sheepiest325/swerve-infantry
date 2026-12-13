@@ -53,22 +53,25 @@ HAL / CMSIS / FreeRTOS / CMSIS-DSP
 | `referee_topic` | referee_task（UART 接收回调） | robot_task（ONE）、comm_task（CHASSIS，转发给云台板，并填底盘命令的功率字段） | ONE / CHASSIS |
 | `gimbal_cmd_topic` | robot_task | GimbalMotors | ONE / GIMBAL |
 | `shoot_cmd_topic` | robot_task | ShootMotors | GIMBAL |
+| `vision_cmd_topic` | robot_task | vision_task | ONE / GIMBAL |
 | `chassis_cmd_topic` | ONE / GIMBAL：robot_task；CHASSIS：comm_task（还原云台板发来的命令） | ChassisMotors、BigYawMotors（ONE / CHASSIS）；comm_task（GIMBAL，发给底盘板） | 全部 |
 | `gimbal_feed_topic` | GimbalMotors | robot_task | ONE / GIMBAL |
 | `chassis_feed_topic` | ChassisMotors | 无 | ONE / CHASSIS |
-| `board_comm_topic` | comm_task | 无 | GIMBAL / CHASSIS |
+| `board_comm_topic` | comm_task | robot_task（GIMBAL，取底盘板转发的裁判数据）；CHASSIS 上无 | GIMBAL / CHASSIS |
 
 双板之间（CAN，100 Hz，结构体定义在 `robot_topics.hpp`，两块板共用）：
 
 ```
 云台板 robot_task → chassis_cmd_topic → comm_task ──Gimbal2ChassisData──→ 底盘板 comm_task → chassis_cmd_topic → ChassisMotors / BigYawMotors
-底盘板 referee_topic → comm_task ──Chassis2GimbalData──→ 云台板 comm_task → board_comm_topic
+底盘板 referee_topic → comm_task ──Chassis2GimbalData──→ 云台板 comm_task → board_comm_topic → robot_task
 ```
+
+云台板没有裁判系统，robot_task 用的热量、机器人 ID、实测弹速来自 `Chassis2GimbalData`，`CommIsOnline()` 且帧里 `referee_online` 为 1 时才算有效。
 
 不走 Topic 的数据只允许两类：
 
 - 同一任务里子系统之间用函数参数传，调用顺序写在任务函数里。目前只有 motor_task 里 BigYawMotors 先 Tick，再把大 Yaw 夹角和闭环状态传给 `ChassisMotors::Tick`。
-- 在线状态查询：`RemoteIsOnline()`、`RefereeIsOnline()`、`VisionIsOnline()`、`InsIsReady()`，读的是 Daemon 状态或单个 bool，可以跨任务调用。
+- 在线状态查询：`RemoteIsOnline()`、`RefereeIsOnline()`、`VisionIsOnline()`、`CommIsOnline()`、`InsIsReady()`，读的是 Daemon 状态或单个 bool，可以跨任务调用。
 
 改 Topic 的发布者或订阅者时，同步改这张表和 `robot_topics.hpp` 里的注释。
 
@@ -115,6 +118,7 @@ HAL / CMSIS / FreeRTOS / CMSIS-DSP
 - FreeRTOS 堆放在 CCMRAM（`Core/sal/freertos_heap.cc`），DMA 访问不到。`TaskManager` 用 `xTaskCreate` 动态创建任务，任务栈也在这个堆里，所以交给 DMA 的缓冲区既不能用 `pvPortMalloc` 分配，也不能是任务函数里的局部数组；用普通 RAM 里的静态数组或全局变量。
 - C++ 的 `new` 没有重载，走 newlib 堆（普通 RAM）。newlib 的 malloc 没有接 FreeRTOS 的锁（未定义 `__malloc_lock`，`configUSE_NEWLIB_REENTRANT` 未开），`new` 只在初始化阶段调用，周期任务里不分配内存。
 - 周期任务用 `TaskManager`（`vTaskDelayUntil` 定频）；`dt` 由调用方用 DWT 测出后传入算法，算法内部不读时钟。
+- 硬件看门狗（IWDG）由 daemon_task 在它的 `init_func` 里启动、每拍喂一次，超时见 `robot_def.hpp` 的 `IWDG_MIN_TIMEOUT_MS`。比 daemon_task 优先级高的任务（ins、vision、robot）连续占住 CPU 的时间要远小于这个超时：周期函数里不忙等，不做长时间阻塞发送。
 - 控制和姿态解算依赖 IEEE 浮点语义，禁止 `-Ofast` / `-ffast-math`。
 
 ## 构建
