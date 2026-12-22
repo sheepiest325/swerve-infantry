@@ -38,7 +38,7 @@ enum class LoaderMode   : uint8_t {
 // ======================== CMD → 子系统 命令 ========================
 
 /// 一级 Pitch 位置 (位置速度模式, 绝对位置见 robot_def.hpp PITCH1_*_RAD)
-enum class Pitch1Pos : uint8_t { STOW, RAISED, LOWERED };
+enum class Pitch1Pos : uint8_t { STOW, RAISED };
 
 struct ChassisCmdData {
     // 摇杆平移 (m/s): 跟随 / 小陀螺时在云台系, 不跟随时在车头系; x 前正, y 左正

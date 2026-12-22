@@ -194,13 +194,8 @@ static void RobotTick() {
     cmd.yaw   = yaw_target;
     cmd.pitch = pitch_target;
     cmd.mode  = mode;
-    // 一级 Pitch: 卸力收起; 工作时默认抬起, 左拨杆下位放下
-    if (mode == GimbalMode::ZERO_FORCE)
-        cmd.pitch1 = Pitch1Pos::STOW;
-    else if (rc.sw_l == remote::SwitchPos::DOWN)
-        cmd.pitch1 = Pitch1Pos::LOWERED;
-    else
-        cmd.pitch1 = Pitch1Pos::RAISED;
+    // 一级 Pitch: 卸力 / 遥控离线趴下, 其余抬起. TODO: 过隧道趴下 (触发条件待定)
+    cmd.pitch1 = (mode == GimbalMode::ZERO_FORCE) ? Pitch1Pos::STOW : Pitch1Pos::RAISED;
     gimbal_cmd_topic.Publish(cmd);
 
     // ---- 发布底盘命令 ----

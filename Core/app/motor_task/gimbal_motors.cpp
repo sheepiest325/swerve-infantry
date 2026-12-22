@@ -11,7 +11,6 @@ namespace {
 float Pitch1Target(Pitch1Pos pos) {
     switch (pos) {
     case Pitch1Pos::RAISED:  return PITCH1_RAISED_RAD;
-    case Pitch1Pos::LOWERED: return PITCH1_LOWERED_RAD;
     case Pitch1Pos::STOW:
     default:                 return PITCH1_STOW_RAD;
     }

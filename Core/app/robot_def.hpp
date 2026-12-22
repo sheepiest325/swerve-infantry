@@ -194,8 +194,8 @@ inline constexpr float YAW_SPEED_MAX_OUT         = 4.0f;     // N·m
 inline constexpr float YAW_SPEED_INTEGRAL_LIMIT  = 0.5f;     // N·m
 
 // 大 Yaw 机械零位: 云台正对车头时的电机角 total_angle (deg), 4310 双编码器上电绝对
-// 2026-12-09 调试器实测 (重标)
-inline constexpr float YAW_ZERO_DEG              = 157.62f;
+// 2026-12-22 调试器实测 (重标, position -2.7277 rad)
+inline constexpr float YAW_ZERO_DEG              = -156.29f;
 // 大 Yaw 编码器增大方向: +1 = 俯视逆时针, -1 = 俯视顺时针
 // 2026-12-09 实测: 手动逆时针转 ~90°, total_angle -109.8 → -199.6, 故 -1
 inline constexpr float YAW_ENCODER_DIR           = -1.0f;
@@ -221,8 +221,8 @@ inline constexpr float SMALL_YAW_SPEED_INTEGRAL_LIMIT = 0.5f; // N·m
 // TODO: 实测 (架空, 小力矩点动确认后再上闭环; 符号错会正反馈甩到限位)
 inline constexpr float SMALL_YAW_MOTOR_DIR       = 1.0f;
 // 小 Yaw 中位: 小 Yaw 正对大 Yaw 前方时的电机角 total_angle (deg), 4310 双编码器上电绝对
-// TODO: 实测标定 (调试器读 total_angle)
-inline constexpr float SMALL_YAW_ZERO_DEG        = 0.0f;
+// 2026-12-22 调试器实测 (position -2.9328 rad)
+inline constexpr float SMALL_YAW_ZERO_DEG        = -168.04f;
 // 小 Yaw 编码器增大方向: +1 = 俯视逆时针, -1 = 俯视顺时针  TODO: 实测 (手动转动看 total_angle)
 inline constexpr float SMALL_YAW_ENCODER_DIR     = 1.0f;
 
@@ -255,11 +255,10 @@ inline constexpr float PITCH_MOTOR_DIR           = 1.0f;
 // 一级 Pitch DM4310 (云台板) — 位置速度模式, 电机内部闭环, 主控只给绝对位置 + 限速
 // 位置为电机反馈 position (rad, 输出轴单圈绝对, 调试器读 DmMeasure().position)
 // 未标定前保持 false: 构造后立即失能且不发位置帧, 防止转到占位值撞机构
-// TODO: 实测三个位置后改 true
+// TODO: 上板确认两个位置无误后改 true
 inline constexpr bool  PITCH1_CALIBRATED         = false;
-inline constexpr float PITCH1_STOW_RAD           = 0.0f;     // 收起 (失能 / 遥控离线)  TODO: 实测
-inline constexpr float PITCH1_RAISED_RAD         = 0.0f;     // 抬起 (正常工作, 左拨杆中/上)  TODO: 实测
-inline constexpr float PITCH1_LOWERED_RAD        = 0.0f;     // 放下 (左拨杆下)  TODO: 实测
+inline constexpr float PITCH1_STOW_RAD           = -2.0159f; // 趴下 (卸力 / 遥控离线 / 过隧道), 2026-12-22 实测
+inline constexpr float PITCH1_RAISED_RAD         = -0.4705f; // 抬起 (正常工作), 2026-12-22 实测
 // 梯形加减速匀速段速度 (rad/s), 原工程 Pitch_4340_Spd = 3.0
 inline constexpr float PITCH1_SPEED              = 3.0f;
 

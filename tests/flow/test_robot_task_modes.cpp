@@ -257,14 +257,14 @@ TEST(RobotTaskModes, ChassisCmdCarriesStickAndSmallYaw) {
     gimbal_feed_topic.Publish(feed);
 }
 
-TEST(RobotTaskModes, Pitch1PositionFollowsLeftSwitch) {
-    // 工作时默认抬起; 左拨杆下 = 放下; 卸力 = 收起
+TEST(RobotTaskModes, Pitch1RaisedUnlessZeroForce) {
+    // 工作时抬起 (左拨杆任意位置); 卸力 / 遥控离线 = 趴下
     PublishRcAndStep(MakeRc(SwitchPos::MID, SwitchPos::MID));
     EXPECT_EQ(Gimbal().pitch1, Pitch1Pos::RAISED);
     PublishRcAndStep(MakeRc(SwitchPos::MID, SwitchPos::UP));
     EXPECT_EQ(Gimbal().pitch1, Pitch1Pos::RAISED);
     PublishRcAndStep(MakeRc(SwitchPos::UP, SwitchPos::DOWN));
-    EXPECT_EQ(Gimbal().pitch1, Pitch1Pos::LOWERED);
+    EXPECT_EQ(Gimbal().pitch1, Pitch1Pos::RAISED);
     PublishRcAndStep(MakeRc(SwitchPos::DOWN, SwitchPos::DOWN));
     EXPECT_EQ(Gimbal().pitch1, Pitch1Pos::STOW);
 
