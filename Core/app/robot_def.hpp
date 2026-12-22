@@ -192,6 +192,8 @@ inline constexpr float YAW_SPEED_KI              = 0.005236f;
 inline constexpr float YAW_SPEED_KD              = 0.0f;
 inline constexpr float YAW_SPEED_MAX_OUT         = 4.0f;     // N·m
 inline constexpr float YAW_SPEED_INTEGRAL_LIMIT  = 0.5f;     // N·m
+// 底盘 wz → 大 Yaw 速度环前馈系数 (1 = 完全抵消底盘转动; 小陀螺 / 跟随时云台被带着转就靠它)
+inline constexpr float YAW_CHASSIS_WZ_FF         = 1.0f;
 
 // 大 Yaw 机械零位: 云台正对车头时的电机角 total_angle (deg), 4310 双编码器上电绝对
 inline constexpr float YAW_ZERO_DEG              = -156.29f;
@@ -210,8 +212,8 @@ inline constexpr float SMALL_YAW_ANGLE_KI        = 0.0f;
 inline constexpr float SMALL_YAW_ANGLE_KD        = 0.00573f;
 inline constexpr float SMALL_YAW_ANGLE_MAX_OUT   = 229.2f;   // deg/s
 
-inline constexpr float SMALL_YAW_SPEED_KP        = 0.01396f;
-inline constexpr float SMALL_YAW_SPEED_KI        = 0.005236f;
+inline constexpr float SMALL_YAW_SPEED_KP        = 0.0095f;
+inline constexpr float SMALL_YAW_SPEED_KI        = 0.003f;
 inline constexpr float SMALL_YAW_SPEED_KD        = 0.0f;
 inline constexpr float SMALL_YAW_SPEED_MAX_OUT   = 4.0f;     // N·m
 inline constexpr float SMALL_YAW_SPEED_INTEGRAL_LIMIT = 0.5f; // N·m
@@ -233,8 +235,8 @@ inline constexpr float PITCH_ANGLE_KI            = 0.0f;
 inline constexpr float PITCH_ANGLE_KD            = 0.000573f;
 inline constexpr float PITCH_ANGLE_MAX_OUT       = 286.5f;   // deg/s
 
-inline constexpr float PITCH_SPEED_KP            = 0.019197f;
-inline constexpr float PITCH_SPEED_KI            = 0.017453f;
+inline constexpr float PITCH_SPEED_KP            = 0.015f;
+inline constexpr float PITCH_SPEED_KI            = 0.0025f;
 inline constexpr float PITCH_SPEED_KD            = 0.0f;
 inline constexpr float PITCH_SPEED_MAX_OUT       = 5.0f;     // N·m
 inline constexpr float PITCH_SPEED_INTEGRAL_LIMIT = 0.5f;    // N·m
@@ -251,25 +253,24 @@ inline constexpr float PITCH_MOTOR_DIR           = 1.0f;
 
 // 一级 Pitch DM4310 (云台板) — 位置速度模式, 电机内部闭环, 主控只给绝对位置 + 限速
 // 位置为电机反馈 position (rad, 输出轴单圈绝对, 调试器读 DmMeasure().position)
-// 未标定前保持 false: 构造后立即失能且不发位置帧, 防止转到占位值撞机构
-// TODO: 上板确认两个位置无误后改 true
-inline constexpr bool  PITCH1_CALIBRATED         = false;
-inline constexpr float PITCH1_STOW_RAD           = -2.0159f; // 趴下 (卸力 / 遥控离线 / 过隧道)
-inline constexpr float PITCH1_RAISED_RAD         = -0.4705f; // 抬起 (正常工作)
+// false: 构造后立即失能且不发位置帧, 防止转到占位值撞机构
+inline constexpr bool  PITCH1_CALIBRATED         = true;
+inline constexpr float PITCH1_STOW_RAD           = -2.0159f; // 趴下 (过隧道)
+inline constexpr float PITCH1_RAISED_RAD         = -0.4705f; // 抬起 (上电起一直保持)
 // 梯形加减速匀速段速度 (rad/s), 原工程 Pitch_4340_Spd = 3.0
 inline constexpr float PITCH1_SPEED              = 3.0f;
 
 // ======================== 底盘跟随 (右拨杆上位) ========================
 // PID: 输入云台相对车头夹角 (deg, 逆时针正) → 输出底盘 wz (rad/s, 逆时针正)
 // 夹角 = 大 Yaw 相对车头 (大 Yaw 编码器) + 小 Yaw 相对大 Yaw (小 Yaw 编码器, 双板通信传来)
-inline constexpr float CHASSIS_FOLLOW_KP         = 0.05f;    // rad/s / deg  TODO: 实测整定
+inline constexpr float CHASSIS_FOLLOW_KP         = 0.06f;    // rad/s / deg  TODO: 实测整定
 inline constexpr float CHASSIS_FOLLOW_KI         = 0.0f;
 inline constexpr float CHASSIS_FOLLOW_KD         = 0.0f;
 inline constexpr float CHASSIS_FOLLOW_MAX_WZ     = 3.0f;     // rad/s
 inline constexpr float CHASSIS_FOLLOW_DEADBAND   = 1.0f;     // deg
 
 // ======================== 小陀螺 (左拨杆上位) ========================
-inline constexpr float CHASSIS_SPIN_WZ           = 3.0f;     // rad/s, 逆时针
+inline constexpr float CHASSIS_SPIN_WZ           = 4.0f;     // rad/s, 逆时针
 // wz 斜坡 (所有模式): 0 → 3 rad/s 约 0.4 s
 inline constexpr float CHASSIS_WZ_ACCEL          = 8.0f;     // rad/s²
 

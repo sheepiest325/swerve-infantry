@@ -18,7 +18,7 @@
 ///
 /// 断线行为:
 ///   小 Yaw / 二级 Pitch 掉线 → 该轴零力矩; 重新在线满保持期后清积分接管 (见 Motor)
-///   命令 ZERO_FORCE → 两个 MIT 轴零力矩; 一级 Pitch 照常执行 cmd.pitch1 (robot_task 卸力时给收起位)
+///   命令 ZERO_FORCE → 两个 MIT 轴零力矩; 一级 Pitch 照常执行 cmd.pitch1
 ///   PITCH1_CALIBRATED 为 false → 一级 Pitch 构造后立即失能, 不发位置帧
 class GimbalMotors {
 public:
@@ -30,6 +30,7 @@ private:
     DmM*      small_yaw_ = nullptr;
     DmM*      pitch_     = nullptr;  // 二级 Pitch
     DmDriver* pitch1_    = nullptr;  // 一级 Pitch, 位置速度模式不经 Controller
+    bool      pitch1_off_ = false;   // 上一拍一级 Pitch 处于失能 (Pitch1Pos::OFF)
 
     TopicReader<GimbalCmdData>* cmd_reader_ = nullptr;
     TopicReader<InsData>* ins_reader_       = nullptr;

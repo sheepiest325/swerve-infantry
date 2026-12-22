@@ -56,6 +56,7 @@
 - DM4310 (CAN2, MIT 纯力矩): 角度→速度串级, 反馈用电机多圈角度/速度, 输出 N·m
   - 达妙上位机 PMAX/VMAX/TMAX 须与 `robot_def.hpp` 的 `YAW_DM_P/V/T_MAX` 一致
 - 每收到一帧新命令, 目标 = 当前编码器角 + `YAW_ENCODER_DIR × small_yaw_rel`, 把小 Yaw 拉回中位
+- 速度环前馈 `YAW_CHASSIS_WZ_FF × YAW_ENCODER_DIR × (−wz)`: 底盘转动时大 Yaw 反向转, 小陀螺 / 跟随时云台不被带走
 - 卸力: 命令 ZERO_FORCE、`small_yaw_online` 为 false (含通信断开)、未满上线保持期.
   卸力时保持 DM 使能并下发零力矩
 
@@ -66,7 +67,7 @@
 - 二级 Pitch DM4310 (CAN2 0x02/0x12, MIT 纯力矩): 角度环反馈 `euler[1]`, 速度环反馈低通 `gyro[0]`,
   前馈 `PITCH_GRAVITY_FF × cos(pitch)`; 输出乘 `PITCH_MOTOR_DIR`
 - 一级 Pitch DM4310 (CAN2 0x103/0x13, 位置速度模式): 按 `cmd.pitch1` 给 `PITCH1_*_RAD` 绝对位置,
-  限速 `PITCH1_SPEED`; 卸力时由 robot_task 下发收起位, 本层不另做判断. `PITCH1_CALIBRATED` 为 false 时构造后立即失能, 不发位置帧
+  限速 `PITCH1_SPEED`; 位置由 robot_task 决定, 本层不另做判断. `Pitch1Pos::OFF` 时发一次失能且不发位置帧, 离开时重新使能. `PITCH1_CALIBRATED` 为 false 时构造后立即失能, 不发位置帧
 - IMU 轴向由 ins_task 按 `IMU_AXIS_MAP / IMU_AXIS_SIGN` 转到云台系后再解算
 - 发布 `GimbalFeedData`: IMU yaw / pitch, 小 Yaw 编码器相对角 `small_yaw_rel`, `yaw_online` (小 Yaw 闭环中)
 - 小 Yaw / 二级 Pitch 掉线时该轴零力矩, 重新在线满保持期后清积分接管

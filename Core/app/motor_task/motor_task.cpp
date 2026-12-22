@@ -63,7 +63,7 @@ void MotorTaskStart() {
 #endif
 #if defined(ONE_BOARD) || defined(CHASSIS_BOARD)
             // 大 Yaw 先跑: 底盘本拍要用它的夹角与闭环状态
-            big_yaw.Tick(dt);
+            big_yaw.Tick(dt, chassis.Wz());
             chassis.Tick(dt, big_yaw.RelDeg(), big_yaw.IsClosedLoop());
 #endif
 #if defined(GIMBAL_BOARD)

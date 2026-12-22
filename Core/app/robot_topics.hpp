@@ -38,7 +38,8 @@ enum class LoaderMode   : uint8_t {
 // ======================== CMD → 子系统 命令 ========================
 
 /// 一级 Pitch 位置 (位置速度模式, 绝对位置见 robot_def.hpp PITCH1_*_RAD)
-enum class Pitch1Pos : uint8_t { STOW, RAISED };
+/// OFF: 失能卸力 (不发位置帧)
+enum class Pitch1Pos : uint8_t { STOW, RAISED, OFF };
 
 struct ChassisCmdData {
     // 摇杆平移 (m/s): 跟随 / 小陀螺时在云台系, 不跟随时在车头系; x 前正, y 左正
@@ -56,7 +57,7 @@ struct GimbalCmdData {
     float yaw          = 0;          // 小 Yaw 目标 (deg, IMU yaw_total 坐标系)
     float pitch        = 0;          // 二级 Pitch 目标 (deg, IMU euler[1], 抬头正)
     GimbalMode mode    = GimbalMode::ZERO_FORCE;
-    Pitch1Pos pitch1   = Pitch1Pos::STOW;
+    Pitch1Pos pitch1   = Pitch1Pos::RAISED;  // 上电即抬起
 };
 
 struct ShootCmdData {

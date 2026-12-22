@@ -150,17 +150,53 @@ TEST(TopicWiringGimbal, MotorTaskRegistersAndInits) {
     test::RunTaskInit("motor");
 }
 
-TEST(TopicWiringGimbal, Pitch1UncalibratedIsDisabledAndSilent) {
-    // PITCH1_CALIBRATED = false: 构造时已发失能帧 (FF..FD), 之后不得发任何位置帧
-    static_assert(!PITCH1_CALIBRATED, "标定后改为测位置帧内容");
+TEST(TopicWiringGimbal, Pitch1SendsRaisedPositionFrame) {
+    // 已标定: 每拍发位置帧, D[0..3] = 抬起位置, D[4..7] = 限速 (float, 小端)
+    static_assert(PITCH1_CALIBRATED, "未标定时一级 Pitch 不发位置帧");
     test::ResetFakeRecords();
     gimbal_cmd_topic.Publish(MakeGyroCmd(0.0f, 0.0f));
     StepOnline(5);
+    bool found = false;
     for (const auto& f : test::SentCanFrames()) {
-        if (f.handle == &PITCH_CAN_HANDLE && f.std_id == PITCH1_FRAME_ID) {
-            EXPECT_TRUE(IsModeFrame(f)) << "uncalibrated pitch1 sent a position frame";
-        }
+        if (f.handle != &PITCH_CAN_HANDLE || f.std_id != PITCH1_FRAME_ID || IsModeFrame(f)) continue;
+        float pos = 0, vel = 0;
+        std::memcpy(&pos, f.data, sizeof(float));
+        std::memcpy(&vel, f.data + 4, sizeof(float));
+        EXPECT_FLOAT_EQ(pos, PITCH1_RAISED_RAD);
+        EXPECT_FLOAT_EQ(vel, PITCH1_SPEED);
+        found = true;
     }
+    EXPECT_TRUE(found) << "calibrated pitch1 sent no position frame";
+}
+
+TEST(TopicWiringGimbal, Pitch1OffDisablesAndStopsPositionFrames) {
+    // OFF: 进入时发一次失能帧, 期间不发位置帧; 离开时发使能帧并恢复位置帧
+    GimbalCmdData cmd = MakeGyroCmd(0.0f, 0.0f);
+    cmd.mode   = GimbalMode::ZERO_FORCE;
+    cmd.pitch1 = Pitch1Pos::OFF;
+    test::ResetFakeRecords();
+    gimbal_cmd_topic.Publish(cmd);
+    StepOnline(5);
+    int reset_frames = 0;
+    for (const auto& f : test::SentCanFrames()) {
+        if (f.handle != &PITCH_CAN_HANDLE || f.std_id != PITCH1_FRAME_ID) continue;
+        ASSERT_TRUE(IsModeFrame(f)) << "pitch1 OFF still sent a position frame";
+        if (f.data[7] == static_cast<uint8_t>(DmModeCmd::RESET_MODE)) ++reset_frames;
+        EXPECT_NE(f.data[7], static_cast<uint8_t>(DmModeCmd::MOTOR_MODE));
+    }
+    EXPECT_EQ(reset_frames, 1);
+
+    test::ResetFakeRecords();
+    gimbal_cmd_topic.Publish(MakeGyroCmd(0.0f, 0.0f));
+    StepOnline(2);
+    bool enabled = false, pos_frame = false;
+    for (const auto& f : test::SentCanFrames()) {
+        if (f.handle != &PITCH_CAN_HANDLE || f.std_id != PITCH1_FRAME_ID) continue;
+        if (IsModeFrame(f)) enabled |= f.data[7] == static_cast<uint8_t>(DmModeCmd::MOTOR_MODE);
+        else                pos_frame = true;
+    }
+    EXPECT_TRUE(enabled);
+    EXPECT_TRUE(pos_frame);
 }
 
 TEST(TopicWiringGimbal, SmallYawOfflineStaysZeroTorque) {

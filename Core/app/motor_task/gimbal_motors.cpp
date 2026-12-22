@@ -12,11 +12,23 @@ float Pitch1Target(Pitch1Pos pos) {
     switch (pos) {
     case Pitch1Pos::RAISED:  return PITCH1_RAISED_RAD;
     case Pitch1Pos::STOW:
+    case Pitch1Pos::OFF:
     default:                 return PITCH1_STOW_RAD;
     }
 }
 
 } // namespace
+
+// TEMP 调参用: 固定地址, 供 EmberProbe 波形高频采样 (跟随指针的变量只有 20 Hz). 调完删除
+struct AxisTune {
+    float angle_ref;   // deg, 目标角
+    float angle_fb;    // deg, IMU 角
+    float speed_ref;   // deg/s, 角度环输出
+    float speed_fb;    // deg/s, IMU 角速度 (Pitch 为低通后)
+    float torque;      // N·m, 输出力矩 (乘方向前, Pitch 含重力前馈)
+};
+AxisTune small_yaw_tune{};
+AxisTune pitch_tune{};
 
 void GimbalMotors::Init() {
     cmd_reader_ = gimbal_cmd_topic.Subscribe();
@@ -129,7 +141,10 @@ void GimbalMotors::Tick(float dt) {
         small_yaw_->Disable();
     }
     // 方向系数在 PID 之后乘: PID 在 IMU 坐标系里算, 电机力矩方向由安装决定
-    small_yaw_->ApplyOutput(SMALL_YAW_MOTOR_DIR * small_yaw_->ComputeOutput(dt));
+    const float yaw_out = small_yaw_->ComputeOutput(dt);
+    small_yaw_->ApplyOutput(SMALL_YAW_MOTOR_DIR * yaw_out);
+    small_yaw_tune = {cmd_cache_.yaw, ins_cache_.yaw_total,
+                      small_yaw_->GetController().AnglePid().Output(), yaw_rate_dps_, yaw_out};
 
     // ---- 二级 Pitch ----
     if (active) {
@@ -142,14 +157,25 @@ void GimbalMotors::Tick(float dt) {
     } else {
         pitch_->Disable();
     }
-    pitch_->ApplyOutput(PITCH_MOTOR_DIR * pitch_->ComputeOutput(dt));
+    const float pitch_out = pitch_->ComputeOutput(dt);
+    pitch_->ApplyOutput(PITCH_MOTOR_DIR * pitch_out);
+    pitch_tune = {cmd_cache_.pitch, ins_cache_.euler[1],
+                  pitch_->GetController().AnglePid().Output(), pitch_rate_dps_, pitch_out};
 
     // ---- 一级 Pitch ----
     // 每拍都发位置帧: 达妙通讯丢失保护会在收不到指令时退出使能 (手册 P9)
     // 卸力时转到哪个位置由 robot_task 决定 (见 cmd.pitch1), 这里只执行
+    // OFF: 进入时发一次失能 (want_enable_ 清零, MaintainAll 不再自动重使能), 期间不发位置帧;
+    // 离开 OFF 时重新使能, 再从当前位置转向目标
     pitch1_->TickOffline();
-    if (PITCH1_CALIBRATED)
-        pitch1_->SetPosVelOutput(Pitch1Target(cmd_cache_.pitch1), PITCH1_SPEED);
+    const bool pitch1_off = cmd_cache_.pitch1 == Pitch1Pos::OFF;
+    if (PITCH1_CALIBRATED) {
+        if (pitch1_off && !pitch1_off_)      pitch1_->SendModeCmd(DmModeCmd::RESET_MODE);
+        else if (!pitch1_off && pitch1_off_) pitch1_->SendModeCmd(DmModeCmd::MOTOR_MODE);
+        if (!pitch1_off)
+            pitch1_->SetPosVelOutput(Pitch1Target(cmd_cache_.pitch1), PITCH1_SPEED);
+    }
+    pitch1_off_ = pitch1_off;
 
     // ---- 反馈 (gimbal_feed_topic 的唯一写者) ----
     GimbalFeedData feed{};

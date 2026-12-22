@@ -19,7 +19,8 @@
 class BigYawMotors {
 public:
     void Init();
-    void Tick(float dt);
+    /// @param chassis_wz 底盘上一拍下发的 wz (rad/s, 逆时针正), 用于速度前馈抵消底盘转动
+    void Tick(float dt, float chassis_wz);
 
     /// 大 Yaw 相对车头夹角 (deg, 俯视逆时针正, ±180); 大 Yaw 离线时为冻结值
     float RelDeg() const { return rel_deg_; }

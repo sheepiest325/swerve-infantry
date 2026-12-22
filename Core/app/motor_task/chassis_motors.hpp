@@ -39,6 +39,8 @@ public:
 
     /// @param big_yaw_rel_deg 大 Yaw 相对车头夹角 (deg, 俯视逆时针正), 见 BigYawMotors::RelDeg
     /// @param big_yaw_closed  大 Yaw 闭环中, 见 BigYawMotors::IsClosedLoop
+    /// 上一拍等比限幅后实际下发的 wz (rad/s, 逆时针正)
+    float Wz() const { return wz_; }
     void Tick(float dt, float big_yaw_rel_deg, bool big_yaw_closed);
 
     static constexpr std::size_t kModuleCount = 4;

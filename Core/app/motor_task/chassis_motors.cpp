@@ -105,6 +105,17 @@ void ChassisMotors::PublishFeed() {
     chassis_feed_topic.Publish(feed);
 }
 
+// TEMP 调参用: 固定地址, 供 EmberProbe 波形高频采样. 调完删除
+struct FollowTune {
+    float rel_deg;    // deg, 云台相对车头夹角 (目标 0)
+    float big_yaw;    // deg, 大 Yaw 相对车头
+    float small_yaw;  // deg, 小 Yaw 相对大 Yaw
+    float wz_target;  // rad/s, 跟随 PID 输出
+    float wz;         // rad/s, 斜坡+限幅后实际下发
+    uint8_t follow;   // 1 = 跟随生效
+};
+FollowTune follow_tune{};
+
 // ---- Tick ----
 
 void ChassisMotors::Tick(float dt, float big_yaw_rel_deg, bool big_yaw_closed) {  // NOLINT(bugprone-easily-swappable-parameters)
@@ -164,6 +175,8 @@ void ChassisMotors::Tick(float dt, float big_yaw_rel_deg, bool big_yaw_closed) {
     // 发布等比限幅后的实际 wz, 云台前馈按此扣除底盘转角
     wz_ = wz_cmd_ * k;
     PublishFeed();
+    follow_tune = {gimbal_rel_deg_, big_yaw_rel_deg, cmd_cache_.small_yaw_rel,
+                   wz_target, wz_, static_cast<uint8_t>(follow)};
 
     for (std::size_t i = 0; i < kModuleCount; ++i) {
         SwerveModule& m = modules_[i];

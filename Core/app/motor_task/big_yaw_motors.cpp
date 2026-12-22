@@ -36,7 +36,7 @@ void BigYawMotors::Init() {
                     cfg);
 }
 
-void BigYawMotors::Tick(float dt) {
+void BigYawMotors::Tick(float dt, float chassis_wz) {
     const bool fresh = cmd_reader_->Read(cmd_cache_);
 
     const bool want_on = cmd_cache_.small_yaw_online &&
@@ -50,8 +50,12 @@ void BigYawMotors::Tick(float dt) {
             // 小 Yaw 逆时针偏 θ → 大 Yaw 逆时针转 θ; 编码器增量 = YAW_ENCODER_DIR × 逆时针角
             ref_deg_ = total + YAW_ENCODER_DIR * cmd_cache_.small_yaw_rel;
         }
+        // 底盘逆时针转 wz 时, 大 Yaw 相对车头须顺时针转 wz 才能保持世界朝向;
+        // 编码器速度 = YAW_ENCODER_DIR × 逆时针角速度
+        CascadeRef ref{ref_deg_};
+        ref.speed_feedforward = YAW_CHASSIS_WZ_FF * YAW_ENCODER_DIR * (-chassis_wz) * math::RAD_2_DEGREE;
         yaw_->Enable();
-        yaw_->SetRef(ref_deg_);
+        yaw_->SetRef(ref);
     } else {
         // 失能时保持 DM 使能, Update 下发 MIT 零力矩 (等效卸力)
         yaw_->Disable();

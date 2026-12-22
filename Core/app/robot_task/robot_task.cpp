@@ -34,6 +34,7 @@ static TopicReader<referee::RefereeData>*  referee_reader     = nullptr;
 static float yaw_target   = 0;
 static float pitch_target = 0;
 static GimbalMode last_mode = GimbalMode::ZERO_FORCE;
+static bool pitch_home_pending = false;  // 卸力→上力后, 二级 Pitch 进入闭环时回水平
 
 // ======================== 实现 ========================
 
@@ -133,13 +134,22 @@ static void RobotTick() {
         }
     }
 
-    // 模式切换同步: ZERO_FORCE → GYRO_MODE 时从反馈同步目标角度
+    // 模式切换: ZERO_FORCE → GYRO_MODE 时 yaw 从反馈同步, pitch 回水平
     if (mode == GimbalMode::GYRO_MODE && last_mode == GimbalMode::ZERO_FORCE) {
-        yaw_target   = feed.yaw_total;
-        pitch_target = feed.pitch;
+        yaw_target         = feed.yaw_total;
+        pitch_home_pending = true;
+    }
+    if (mode != GimbalMode::GYRO_MODE) {
+        pitch_home_pending = false;
     }
 
     if (mode == GimbalMode::GYRO_MODE) {
+        // 二级 Pitch 进入闭环后才回水平 (上力前目标跟随反馈, 会被覆盖); 视觉/摇杆在此基础上叠加
+        if (pitch_home_pending && feed.pitch_online) {
+            pitch_target       = 0.0f;
+            pitch_home_pending = false;
+        }
+
         bool vision_active = (rc.sw_r == remote::SwitchPos::UP)
                              && VisionIsOnline()
                              && (vision.control == 1);
@@ -161,6 +171,9 @@ static void RobotTick() {
         }
 
         pitch_target = math::Clamp(pitch_target, PITCH_MIN_ANGLE, PITCH_MAX_ANGLE);
+
+        // 趴下 (左拨杆下): 二级 Pitch 锁水平, 摇杆和视觉都不改 pitch; yaw 照常
+        if (rc.sw_l == remote::SwitchPos::DOWN) pitch_target = 0.0f;
     }
 
     // 小 Yaw / 二级 Pitch 不出力 (未上电/掉线) 时目标跟随反馈, 恢复后从当前位置起步不突跳
@@ -194,8 +207,12 @@ static void RobotTick() {
     cmd.yaw   = yaw_target;
     cmd.pitch = pitch_target;
     cmd.mode  = mode;
-    // 一级 Pitch: 卸力 / 遥控离线趴下, 其余抬起. TODO: 过隧道趴下 (触发条件待定)
-    cmd.pitch1 = (mode == GimbalMode::ZERO_FORCE) ? Pitch1Pos::STOW : Pitch1Pos::RAISED;
+    // 一级 Pitch: 左右拨杆都在下 → 失能 (此时全车电机无力); 只有左拨杆下 → 趴下 (过隧道);
+    // 其余抬起; 遥控离线抬起. 底盘模式仍由右拨杆决定, 右上 + 左下 = 趴下 + 底盘跟随
+    if (rc_online && rc.sw_l == remote::SwitchPos::DOWN)
+        cmd.pitch1 = (rc.sw_r == remote::SwitchPos::DOWN) ? Pitch1Pos::OFF : Pitch1Pos::STOW;
+    else
+        cmd.pitch1 = Pitch1Pos::RAISED;
     gimbal_cmd_topic.Publish(cmd);
 
     // ---- 发布底盘命令 ----

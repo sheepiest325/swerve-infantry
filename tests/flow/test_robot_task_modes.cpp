@@ -257,21 +257,45 @@ TEST(RobotTaskModes, ChassisCmdCarriesStickAndSmallYaw) {
     gimbal_feed_topic.Publish(feed);
 }
 
-TEST(RobotTaskModes, Pitch1RaisedUnlessZeroForce) {
-    // 工作时抬起 (左拨杆任意位置); 卸力 / 遥控离线 = 趴下
+TEST(RobotTaskModes, Pitch1StowsOnLeftSwitchDown) {
+    // 左拨杆下趴下, 其余抬起; 底盘模式不受影响 (右上 + 左下 = 趴下 + 跟随)
     PublishRcAndStep(MakeRc(SwitchPos::MID, SwitchPos::MID));
     EXPECT_EQ(Gimbal().pitch1, Pitch1Pos::RAISED);
     PublishRcAndStep(MakeRc(SwitchPos::MID, SwitchPos::UP));
     EXPECT_EQ(Gimbal().pitch1, Pitch1Pos::RAISED);
     PublishRcAndStep(MakeRc(SwitchPos::UP, SwitchPos::DOWN));
-    EXPECT_EQ(Gimbal().pitch1, Pitch1Pos::RAISED);
-    PublishRcAndStep(MakeRc(SwitchPos::DOWN, SwitchPos::DOWN));
     EXPECT_EQ(Gimbal().pitch1, Pitch1Pos::STOW);
+    EXPECT_EQ(Chassis().mode, ChassisMode::FOLLOW_GIMBAL_YAW);
+    PublishRcAndStep(MakeRc(SwitchPos::MID, SwitchPos::DOWN));
+    EXPECT_EQ(Gimbal().pitch1, Pitch1Pos::STOW);
+    EXPECT_EQ(Chassis().mode, ChassisMode::NO_FOLLOW);
+    // 左右都下: 一级 Pitch 也失能, 全车无力
+    PublishRcAndStep(MakeRc(SwitchPos::DOWN, SwitchPos::DOWN));
+    EXPECT_EQ(Gimbal().pitch1, Pitch1Pos::OFF);
+    EXPECT_EQ(Gimbal().mode, GimbalMode::ZERO_FORCE);
+    EXPECT_EQ(Chassis().mode, ChassisMode::ZERO_FORCE);
+    // 右下 + 左中: 一级 Pitch 仍抬起保持
+    PublishRcAndStep(MakeRc(SwitchPos::DOWN, SwitchPos::MID));
+    EXPECT_EQ(Gimbal().pitch1, Pitch1Pos::RAISED);
 
     g_remote_online = false;
     PublishRcAndStep(MakeRc(SwitchPos::MID, SwitchPos::DOWN));
-    EXPECT_EQ(Gimbal().pitch1, Pitch1Pos::STOW);
+    EXPECT_EQ(Gimbal().pitch1, Pitch1Pos::RAISED);
     g_remote_online = true;
+}
+
+TEST(RobotTaskModes, StowedPitchLocksLevel) {
+    // 趴下时二级 Pitch 锁水平: 摇杆推满也不动 pitch, yaw 仍可控
+    g_vision_online = false;
+    auto rc = MakeRc(SwitchPos::UP, SwitchPos::DOWN);
+    rc.ch_r_y = 660;
+    rc.ch_r_x = 660;
+    PublishRcAndStep(rc);
+    const float yaw0 = Gimbal().yaw;
+    test::StepTask("robot", 20);
+    PublishRcAndStep(rc);
+    EXPECT_FLOAT_EQ(Gimbal().pitch, 0.0f);
+    EXPECT_LT(Gimbal().yaw, yaw0);
 }
 
 TEST(RobotTaskModes, DialControlsLoader) {

@@ -25,7 +25,8 @@ struct CascadePidConfig {
 /// 级联 PID 设定值（支持前馈）
 struct CascadeRef {
     float target = 0;
-    float feedforward = 0;
+    float feedforward = 0;        // 加在最终输出 (力矩/电流)
+    float speed_feedforward = 0;  // 加在速度环设定 (角度环输出之后), 仅 ANGLE_SPEED 有效
     CascadeRef() = default;
     CascadeRef(float t) : target(t) {}  // NOLINT: float 隐式转换
 };
@@ -70,6 +71,7 @@ public:
                 ? *fb_override_.angle_fb
                 : measure.total_angle;
             output = angle_pid_.Calculate(angle_fb, target, dt);
+            if (loop_mode_ & loop_mode::SPEED) output += ref.speed_feedforward;
         }
 
         // 速度环
