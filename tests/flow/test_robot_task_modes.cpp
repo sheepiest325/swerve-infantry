@@ -159,7 +159,7 @@ TEST(RobotTaskModes, StickIntegratesTargetWhenNoVision) {
     g_vision_online = false;
     float yaw_before = Gimbal().yaw;
     auto rc = MakeRc(SwitchPos::MID);
-    rc.ch_r_x = 660;  // 满杆右推: 俯视顺时针 200 deg/s × 5 ms = 1°/步, IMU yaw 逆时针正
+    rc.ch_l_x = 660;  // 满杆右推: 俯视顺时针 200 deg/s × 5 ms = 1°/步, IMU yaw 逆时针正
     PublishRcAndStep(rc);
     EXPECT_NEAR(Gimbal().yaw, yaw_before - 1.0f, 1e-3f);
     EXPECT_EQ(VisionCmd().aim_mode, vision::AimMode::OFF);
@@ -192,7 +192,7 @@ TEST(RobotTaskModes, YawOfflineTargetTracksFeed) {
     feed.pitch_online = true;
     gimbal_feed_topic.Publish(feed);
     auto rc = MakeRc(SwitchPos::MID);
-    rc.ch_r_x = 660;
+    rc.ch_l_x = 660;
     PublishRcAndStep(rc);
     EXPECT_NEAR(Gimbal().yaw, 123.0f, 1e-3f);
 
@@ -210,7 +210,7 @@ TEST(RobotTaskModes, PitchOfflineTargetTracksFeed) {
     feed.pitch_online = false;
     gimbal_feed_topic.Publish(feed);
     auto rc = MakeRc(SwitchPos::MID);
-    rc.ch_r_y = 660;  // 满杆上推: 抬头 PITCH_SENSITIVITY deg/s
+    rc.ch_l_y = 660;  // 满杆上推: 抬头 PITCH_SENSITIVITY deg/s
     PublishRcAndStep(rc);
     PublishRcAndStep(rc);
     EXPECT_NEAR(Gimbal().pitch, 10.0f, 1e-3f);
@@ -230,8 +230,8 @@ TEST(RobotTaskModes, ChassisCmdCarriesStickAndSmallYaw) {
     gimbal_feed_topic.Publish(feed);
 
     auto rc = MakeRc(SwitchPos::UP);
-    rc.ch_l_y = 660;   // 满杆前推
-    rc.ch_l_x = 660;   // 满杆右推 → 底盘 y 左正, 取负
+    rc.ch_r_y = 660;   // 满杆前推
+    rc.ch_r_x = 660;   // 满杆右推 → 底盘 y 左正, 取负
     PublishRcAndStep(rc);
     EXPECT_EQ(Chassis().mode, ChassisMode::FOLLOW_GIMBAL_YAW);
     EXPECT_NEAR(Chassis().vx, CHASSIS_RC_MAX_V, 1e-4f);
@@ -244,8 +244,8 @@ TEST(RobotTaskModes, ChassisCmdCarriesStickAndSmallYaw) {
     EXPECT_EQ(Chassis().mode, ChassisMode::ROTATE);
 
     // 摇杆死区内为 0
-    rc.ch_l_y = CHASSIS_RC_DEADBAND - 1;
-    rc.ch_l_x = 0;
+    rc.ch_r_y = CHASSIS_RC_DEADBAND - 1;
+    rc.ch_r_x = 0;
     PublishRcAndStep(rc);
     EXPECT_EQ(Chassis().vx, 0.0f);
 
@@ -288,8 +288,8 @@ TEST(RobotTaskModes, StowedPitchLocksLevel) {
     // 趴下时二级 Pitch 锁水平: 摇杆推满也不动 pitch, yaw 仍可控
     g_vision_online = false;
     auto rc = MakeRc(SwitchPos::UP, SwitchPos::DOWN);
-    rc.ch_r_y = 660;
-    rc.ch_r_x = 660;
+    rc.ch_l_y = 660;
+    rc.ch_l_x = 660;
     PublishRcAndStep(rc);
     const float yaw0 = Gimbal().yaw;
     test::StepTask("robot", 20);

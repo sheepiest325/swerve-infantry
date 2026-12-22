@@ -143,8 +143,9 @@ inline constexpr float LOADER_BURST_SPEED      = 720.0f;  // deg/s, 拨盘连发
 inline constexpr float CHASSIS_SPEED_KP          = 0.001f;
 inline constexpr float CHASSIS_SPEED_KI          = 0.002f;
 inline constexpr float CHASSIS_SPEED_KD          = 0.0f;
-inline constexpr float CHASSIS_SPEED_MAX_OUT     = 2.0f;    // A, C620 堵转 2.5A
-inline constexpr float CHASSIS_SPEED_INTEGRAL_LIMIT = 1.0f; // A
+// TODO: 未做功率控制, 放开电流后上场前须按裁判 power_limit / buffer_energy 限功率
+inline constexpr float CHASSIS_SPEED_MAX_OUT     = 10.0f;   // A, M3508 额定约 10 A (C620 最大 20 A)
+inline constexpr float CHASSIS_SPEED_INTEGRAL_LIMIT = 3.0f; // A
 
 // 驱动电机 M3508 CAN ID (#1-#4, 命令帧 0x200)
 inline constexpr uint8_t DRIVE_LF_MOTOR_ID = 1;
@@ -276,7 +277,7 @@ inline constexpr float CHASSIS_WZ_ACCEL          = 8.0f;     // rad/s²
 
 // ======================== 操作手输入 (robot_task) ========================
 
-// 右摇杆满杆时云台目标的转动速度 (deg/s)
+// 左摇杆满杆时云台目标的转动速度 (deg/s)
 // yaw 须低于 SMALL_YAW_ANGLE_MAX_OUT, 否则目标跑在电机前面, 松杆后继续追
 inline constexpr float YAW_SENSITIVITY           = 200.0f;   // deg/s
 static_assert(YAW_SENSITIVITY < SMALL_YAW_ANGLE_MAX_OUT, "yaw 摇杆速度超过角度环限幅, 电机追不上");

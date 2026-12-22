@@ -161,10 +161,10 @@ static void RobotTick() {
             yaw_target   = feed.yaw_total + math::NormalizeDeg(vis_yaw_deg - feed.yaw_total);
             pitch_target = vision.pitch * math::RAD_2_DEGREE;
         } else {
-            // 遥控器控制: 增量式. 右摇杆右推 → 俯视顺时针 (IMU yaw 逆时针正, 故减);
+            // 遥控器控制: 增量式. 左摇杆右推 → 俯视顺时针 (IMU yaw 逆时针正, 故减);
             // 上推 → 抬头 (IMU pitch 抬头正)
-            float ch_yaw   = static_cast<float>(rc.ch_r_x) / CH_FULL_SCALE;
-            float ch_pitch = static_cast<float>(rc.ch_r_y) / CH_FULL_SCALE;
+            float ch_yaw   = static_cast<float>(rc.ch_l_x) / CH_FULL_SCALE;
+            float ch_pitch = static_cast<float>(rc.ch_l_y) / CH_FULL_SCALE;
 
             yaw_target   -= ch_yaw * YAW_SENSITIVITY * ROBOT_DT;
             pitch_target += ch_pitch * PITCH_SENSITIVITY * ROBOT_DT;
@@ -220,8 +220,9 @@ static void RobotTick() {
     ccmd.mode = chassis_mode;
     if (chassis_mode != ChassisMode::ZERO_FORCE) {
         // DT7 通道: 上/右为正; 底盘 y 左正, 故横向取反
-        ccmd.vx =  StickToUnit(rc.ch_l_y) * CHASSIS_RC_MAX_V;
-        ccmd.vy = -StickToUnit(rc.ch_l_x) * CHASSIS_RC_MAX_V;
+        // 右摇杆平移, 左摇杆控云台
+        ccmd.vx =  StickToUnit(rc.ch_r_y) * CHASSIS_RC_MAX_V;
+        ccmd.vy = -StickToUnit(rc.ch_r_x) * CHASSIS_RC_MAX_V;
     }
     ccmd.small_yaw_rel    = feed.small_yaw_rel;
     ccmd.small_yaw_online = feed.yaw_online;
