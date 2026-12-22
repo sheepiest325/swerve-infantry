@@ -218,12 +218,13 @@ inline constexpr float SMALL_YAW_SPEED_MAX_OUT   = 4.0f;     // N·m
 inline constexpr float SMALL_YAW_SPEED_INTEGRAL_LIMIT = 0.5f; // N·m
 
 // 小 Yaw MIT 力矩方向: 正力矩使小 Yaw 俯视逆时针转为 +1, 否则 -1
-// TODO: 实测 (架空, 小力矩点动确认后再上闭环; 符号错会正反馈甩到限位)
+// 2026-12-22 架空实测: 开环 +0.8 N·m, 目视俯视逆时针, position 增大约 0.445 rad
 inline constexpr float SMALL_YAW_MOTOR_DIR       = 1.0f;
 // 小 Yaw 中位: 小 Yaw 正对大 Yaw 前方时的电机角 total_angle (deg), 4310 双编码器上电绝对
 // 2026-12-22 调试器实测 (position -2.9328 rad)
 inline constexpr float SMALL_YAW_ZERO_DEG        = -168.04f;
-// 小 Yaw 编码器增大方向: +1 = 俯视逆时针, -1 = 俯视顺时针  TODO: 实测 (手动转动看 total_angle)
+// 小 Yaw 编码器增大方向: +1 = 俯视逆时针, -1 = 俯视顺时针
+// 2026-12-22 实测: 手动俯视顺时针转约 105°, total_angle -168.04 → -273.46
 inline constexpr float SMALL_YAW_ENCODER_DIR     = 1.0f;
 
 // 二级 Pitch DM4310 (云台板) — MIT 纯力矩, 角度→速度串级, 反馈用 IMU (euler[1] / gyro[0], 抬头正)
@@ -249,7 +250,8 @@ inline constexpr float PITCH_GYRO_LPF_COEF       = 0.97f;
 // 原工程 0.3 N·m (重心在转轴前, 需抬头力矩); TODO: 新云台实测符号与大小
 //   (闭环稳定后看水平时速度环积分输出)
 inline constexpr float PITCH_GRAVITY_FF          = 0.3f;
-// 二级 Pitch MIT 力矩方向: 正力矩使枪口抬头 (IMU pitch 增大) 为 +1, 否则 -1  TODO: 实测 (同小 Yaw)
+// 二级 Pitch MIT 力矩方向: 正力矩使枪口抬头 (IMU pitch 增大) 为 +1, 否则 -1
+// 2026-12-22 架空实测: 开环 +0.8 N·m, 目视枪口抬头至上限位
 inline constexpr float PITCH_MOTOR_DIR           = 1.0f;
 
 // 一级 Pitch DM4310 (云台板) — 位置速度模式, 电机内部闭环, 主控只给绝对位置 + 限速
@@ -406,13 +408,17 @@ inline constexpr uint16_t VISION_TIMEOUT_TICKS     = 50;  // 视觉上位机; �
 // 奇异点 (euler[2] = ±90°) 落在不动的横滚轴上
 // 转换后: Yaw   = yaw_total / euler[0], 角速度 gyro[2] (俯视逆时针正)
 //         Pitch = euler[1], 角速度 gyro[0] (抬头正)
-// TODO: 云台板新布局实测. 方法: 电机不上电, 调试器看 BMI088 原始 gyro,
-//       手动绕小 Yaw 轴俯视逆时针转 → 读数变正的轴及符号填 z (MAP[2] / SIGN[2]);
-//       手动让枪口抬头 → 读数变正的轴及符号填 x (MAP[0] / SIGN[0]);
-//       y 取剩下那根轴, 符号由下方右手系 static_assert 定 (编译不过就把 SIGN[1] 取反)
-//       IMU_PRE_GYRO_OFFSET 是旧板标的, 换板后同时重标
+// 2026-12-22 云台板实测 (电机卸力, 调试器读 BMI088 原始数据):
+//   Pitch 轴: 手动抬枪口时 gyro 只有 BMI088 +x 变正 (压枪口 / 松手下落时为负) → 云台 x = +BMI x
+//   Yaw 轴:   静止 (枪口在下限位) 时 acc ≈ (0, +4.5, -8.6), 上方主要在 BMI -z, 抬枪口时在 y-z 面内转动
+//             → 云台 z (上) = BMI -z. 俯视逆时针转时 gyro 符号未单独验证
+//   云台 y 由右手系 y = z × x 得 BMI -y
+//   方法: 手动绕小 Yaw 轴俯视逆时针转 → 读数变正的轴及符号填 z (MAP[2] / SIGN[2]);
+//         手动让枪口抬头 → 读数变正的轴及符号填 x (MAP[0] / SIGN[0]);
+//         y 取剩下那根轴, 符号由下方右手系 static_assert 定 (编译不过就把 SIGN[1] 取反)
+// TODO: IMU_PRE_GYRO_OFFSET 是旧板标的, 云台板静止时重标
 inline constexpr uint8_t IMU_AXIS_MAP[3]  = {0, 1, 2};
-inline constexpr float   IMU_AXIS_SIGN[3] = {1.0f, 1.0f, 1.0f};
+inline constexpr float   IMU_AXIS_SIGN[3] = {1.0f, -1.0f, -1.0f};
 
 static_assert(IMU_AXIS_MAP[0] < 3 && IMU_AXIS_MAP[1] < 3 && IMU_AXIS_MAP[2] < 3 &&
               IMU_AXIS_MAP[0] != IMU_AXIS_MAP[1] && IMU_AXIS_MAP[0] != IMU_AXIS_MAP[2] &&
