@@ -7,6 +7,8 @@ namespace mit_codec {
 
 /// 将 float 映射到 N-bit 无符号整数
 inline uint16_t FloatToUint(float x, float x_min, float x_max, uint8_t bits) {
+    if (x < x_min) x = x_min;
+    if (x > x_max) x = x_max;
     float span = x_max - x_min;
     return static_cast<uint16_t>(
         (x - x_min) * static_cast<float>((1 << bits) - 1) / span);
