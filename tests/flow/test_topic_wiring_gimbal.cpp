@@ -109,6 +109,19 @@ void InjectPitch() {
                      PITCH_DM_P_MAX, PITCH_DM_V_MAX, PITCH_DM_T_MAX, 0.0f);
 }
 
+void InjectPitch1(float rad) {
+    InjectDmFeedback(&PITCH_CAN_HANDLE, PITCH1_DM_CAN_ID, PITCH1_DM_MST_ID,
+                     PITCH1_DM_P_MAX, PITCH1_DM_V_MAX, PITCH1_DM_T_MAX, rad * 57.29577951f);
+}
+
+uint16_t LastPitchKpRaw() {
+    for (auto it = test::SentCanFrames().rbegin(); it != test::SentCanFrames().rend(); ++it)
+        if (it->handle == &PITCH_CAN_HANDLE && it->std_id == PITCH_FRAME_ID && !IsModeFrame(*it))
+            return static_cast<uint16_t>(((it->data[3] & 0x0F) << 8) | it->data[4]);
+    ADD_FAILURE() << "no pitch MIT frame";
+    return 0;
+}
+
 void StepMotorTask() {
     test::AdvanceTimeMs(1);
     test::StepTask("motor");
@@ -197,6 +210,46 @@ TEST(TopicWiringGimbal, Pitch1OffDisablesAndStopsPositionFrames) {
     }
     EXPECT_TRUE(enabled);
     EXPECT_TRUE(pos_frame);
+}
+
+TEST(TopicWiringGimbal, StowedPitchHoldsEncoderPosition) {
+    // 趴下命令下立即切 MIT 位置保持 (Kp/Kd 非零, 力矩 0), 不看 IMU, 不等一级到位;
+    // 目标从当前位置限速移向保持位置; 抬起后回到纯力矩
+    GimbalCmdData cmd = MakeGyroCmd(0.0f, 30.0f);  // IMU 目标差很大, 若走 IMU 环会出大力矩
+    cmd.pitch1 = Pitch1Pos::STOW;
+    gimbal_cmd_topic.Publish(cmd);
+
+    test::ResetFakeRecords();
+    InjectPitch1(PITCH1_RAISED_RAD);  // 一级还没动
+    StepOnline(1);
+    const test::CanFrame* last = nullptr;
+    for (const auto& f : test::SentCanFrames())
+        if (f.handle == &PITCH_CAN_HANDLE && f.std_id == PITCH_FRAME_ID && !IsModeFrame(f)) last = &f;
+    ASSERT_NE(last, nullptr);
+    const uint16_t p  = static_cast<uint16_t>((last->data[0] << 8) | last->data[1]);
+    const uint16_t kp = static_cast<uint16_t>(((last->data[3] & 0x0F) << 8) | last->data[4]);
+    const uint16_t t  = static_cast<uint16_t>(((last->data[6] & 0x0F) << 8) | last->data[7]);
+    // 切换首拍从当前位置 (注入反馈 0) 起步, 不突跳
+    EXPECT_NEAR(mit_codec::UintToFloat(p, -PITCH_DM_P_MAX, PITCH_DM_P_MAX, 16), 0.0f, 1e-3f);
+    EXPECT_NEAR(mit_codec::UintToFloat(kp, dm_motor::KP_MIN, dm_motor::KP_MAX, 12),
+                PITCH_STOW_HOLD_KP, 0.2f);
+    EXPECT_NEAR(mit_codec::UintToFloat(t, -PITCH_DM_T_MAX, PITCH_DM_T_MAX, 12), 0.0f, TORQUE_LSB);
+
+    // 2 s 后目标已限速到保持位置
+    StepOnline(2000);
+    last = nullptr;
+    for (const auto& f : test::SentCanFrames())
+        if (f.handle == &PITCH_CAN_HANDLE && f.std_id == PITCH_FRAME_ID && !IsModeFrame(f)) last = &f;
+    ASSERT_NE(last, nullptr);
+    const uint16_t p2 = static_cast<uint16_t>((last->data[0] << 8) | last->data[1]);
+    const float expect_pos = PITCH_STOW_HOLD_CALIBRATED ? PITCH_STOW_HOLD_RAD : 0.0f;
+    EXPECT_NEAR(mit_codec::UintToFloat(p2, -PITCH_DM_P_MAX, PITCH_DM_P_MAX, 16), expect_pos, 1e-3f);
+
+    // 抬起: 回到 IMU 级联纯力矩
+    test::ResetFakeRecords();
+    gimbal_cmd_topic.Publish(MakeGyroCmd(0.0f, 0.0f));
+    StepOnline(30);
+    EXPECT_EQ(LastPitchKpRaw(), 0);
 }
 
 TEST(TopicWiringGimbal, SmallYawOfflineStaysZeroTorque) {

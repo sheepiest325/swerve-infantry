@@ -147,7 +147,24 @@ void GimbalMotors::Tick(float dt) {
                       small_yaw_->GetController().AnglePid().Output(), yaw_rate_dps_, yaw_out};
 
     // ---- 二级 Pitch ----
-    if (active) {
+    // 趴下 (一级 Pitch STOW) 且上力: 完全不用 IMU, 由电机 MIT 位置环保持编码器位置.
+    // 目标从当前位置限速移到 PITCH_STOW_HOLD_RAD, 不突跳
+    const bool pitch_hold = active && cmd_cache_.pitch1 == Pitch1Pos::STOW;
+    if (!pitch_hold || !pitch_->IsOnline()) {
+        pitch_hold_valid_ = false;
+    } else {
+        const float goal = PITCH_STOW_HOLD_CALIBRATED ? PITCH_STOW_HOLD_RAD
+                                                      : pitch_hold_rad_;
+        if (!pitch_hold_valid_) {
+            // 从当前位置起步, 不突跳 (未标定时目标即进入时位置)
+            pitch_hold_rad_   = pitch_->GetDriver().DmMeasure().position;
+            pitch_hold_valid_ = true;
+        } else {
+            const float step = PITCH_STOW_HOLD_SPEED * dt;
+            pitch_hold_rad_ += math::Clamp(goal - pitch_hold_rad_, -step, step);
+        }
+    }
+    if (active && !pitch_hold) {
         CascadeRef ref{};
         ref.target      = cmd_cache_.pitch;
         ref.feedforward = PITCH_GRAVITY_FF *
@@ -157,8 +174,13 @@ void GimbalMotors::Tick(float dt) {
     } else {
         pitch_->Disable();
     }
-    const float pitch_out = pitch_->ComputeOutput(dt);
-    pitch_->ApplyOutput(PITCH_MOTOR_DIR * pitch_out);
+    const float pitch_out = pitch_->ComputeOutput(dt);  // 保持时已 Disable, 只推进在线计数
+    if (pitch_hold_valid_) {
+        pitch_->GetDriver().SetMitOutput(pitch_hold_rad_, 0.0f,
+                                         PITCH_STOW_HOLD_KP, PITCH_STOW_HOLD_KD, 0.0f);
+    } else {
+        pitch_->ApplyOutput(PITCH_MOTOR_DIR * pitch_out);
+    }
     pitch_tune = {cmd_cache_.pitch, ins_cache_.euler[1],
                   pitch_->GetController().AnglePid().Output(), pitch_rate_dps_, pitch_out};
 

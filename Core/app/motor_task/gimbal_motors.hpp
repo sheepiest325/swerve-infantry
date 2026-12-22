@@ -31,6 +31,8 @@ private:
     DmM*      pitch_     = nullptr;  // 二级 Pitch
     DmDriver* pitch1_    = nullptr;  // 一级 Pitch, 位置速度模式不经 Controller
     bool      pitch1_off_ = false;   // 上一拍一级 Pitch 处于失能 (Pitch1Pos::OFF)
+    bool      pitch_hold_valid_ = false;  // 二级 Pitch 趴下编码器保持中, 且已锁存保持位置
+    float     pitch_hold_rad_ = 0;   // 二级 Pitch 保持的电机 position (rad)
 
     TopicReader<GimbalCmdData>* cmd_reader_ = nullptr;
     TopicReader<InsData>* ins_reader_       = nullptr;

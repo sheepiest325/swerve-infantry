@@ -75,8 +75,8 @@ inline constexpr float IMU_PRE_G_NORM           = 9.7438f;  // m/s², 静止时�
 
 // 二级 Pitch 目标限位 (deg, IMU pitch), 初值取自 Steer-Omni 云台工程 Pitch_limit() 的 ±45°
 // TODO: 新云台实测机械限位后修改
-inline constexpr float    PITCH_MAX_ANGLE            = 45.0f;
-inline constexpr float    PITCH_MIN_ANGLE            = -45.0f;
+inline constexpr float    PITCH_MAX_ANGLE            = 35.0f;
+inline constexpr float    PITCH_MIN_ANGLE            = -35.0f;
 
 // ======================== 底盘 ========================
 
@@ -236,8 +236,8 @@ inline constexpr float PITCH_ANGLE_KI            = 0.0f;
 inline constexpr float PITCH_ANGLE_KD            = 0.000573f;
 inline constexpr float PITCH_ANGLE_MAX_OUT       = 286.5f;   // deg/s
 
-inline constexpr float PITCH_SPEED_KP            = 0.015f;
-inline constexpr float PITCH_SPEED_KI            = 0.0025f;
+inline constexpr float PITCH_SPEED_KP            = 0.012f;
+inline constexpr float PITCH_SPEED_KI            = 0.0022f;
 inline constexpr float PITCH_SPEED_KD            = 0.0f;
 inline constexpr float PITCH_SPEED_MAX_OUT       = 5.0f;     // N·m
 inline constexpr float PITCH_SPEED_INTEGRAL_LIMIT = 0.5f;    // N·m
@@ -251,6 +251,15 @@ inline constexpr float PITCH_GYRO_LPF_COEF       = 0.97f;
 inline constexpr float PITCH_GRAVITY_FF          = 0.3f;
 // 二级 Pitch MIT 力矩方向: 正力矩使枪口抬头 (IMU pitch 增大) 为 +1, 否则 -1
 inline constexpr float PITCH_MOTOR_DIR           = 1.0f;
+// 趴下时二级 Pitch 改用电机编码器 MIT 位置保持 (不看 IMU, 磕碰陀螺仪不会震)
+// PITCH_STOW_HOLD_CALIBRATED = false: 保持进入趴下那一刻的编码器位置;
+// true: 保持 PITCH_STOW_HOLD_RAD (调试器读 gimbal.pitch_->driver_.dm_fb_.position)
+inline constexpr bool  PITCH_STOW_HOLD_CALIBRATED = true;
+inline constexpr float PITCH_STOW_HOLD_RAD       = 0.9878f;  // rad, 电机反馈 position (一级趴下, 二级水平)
+inline constexpr float PITCH_STOW_HOLD_KP        = 8.0f;     // N·m/rad, MIT Kp
+inline constexpr float PITCH_STOW_HOLD_KD        = 0.3f;     // N·m·s/rad, MIT Kd
+// 切到保持后目标从当前位置移到 PITCH_STOW_HOLD_RAD 的限速
+inline constexpr float PITCH_STOW_HOLD_SPEED     = 2.0f;     // rad/s
 
 // 一级 Pitch DM4310 (云台板) — 位置速度模式, 电机内部闭环, 主控只给绝对位置 + 限速
 // 位置为电机反馈 position (rad, 输出轴单圈绝对, 调试器读 DmMeasure().position)
